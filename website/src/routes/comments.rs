@@ -61,6 +61,7 @@ pub fn view(c: &Comment, has_visible_replies: bool, viewer: &Viewer) -> Option<V
     Some(json!({
         "id": c.id,
         "parent_id": c.parent_id,
+        "chapter_number": c.chapter_number,
         "author": c.author,
         "body": c.body,
         "spoiler": c.spoiler,
@@ -116,11 +117,11 @@ fn series_visible(conn: &rusqlite::Connection, series_id: i64, viewer: &Viewer) 
 #[derive(Deserialize)]
 pub struct ListQuery {
     pub series: i64,
-    pub chapter: f64,
+    pub chapter: Option<f64>,
     pub before: Option<i64>,
 }
 
-/// GET `/api/comments?series=&chapter=&before=` — one page of a discussion.
+/// GET `/api/comments?series=&chapter=&before=` — one page of a chapter or series discussion.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     user: Option<AuthUser>,
@@ -129,14 +130,21 @@ pub async fn list(
     let viewer = Viewer::from(user.as_ref());
     let db = state.db.lock().await;
     if !series_visible(&db, q.series, &viewer) {
-        return err(StatusCode::NOT_FOUND, "not_found", "No such chapter.");
+        return err(StatusCode::NOT_FOUND, "not_found", "No such series.");
     }
-    let Ok((tops, replies)) =
-        mangaread_core::db::list_comment_page(&db, q.series, q.chapter, q.before, PAGE_SIZE)
-    else {
+    let (page_res, count) = match q.chapter {
+        Some(ch) => (
+            mangaread_core::db::list_comment_page(&db, q.series, ch, q.before, PAGE_SIZE),
+            mangaread_core::db::count_visible_comments(&db, q.series, ch).unwrap_or(0),
+        ),
+        None => (
+            mangaread_core::db::list_series_comment_page(&db, q.series, q.before, PAGE_SIZE),
+            mangaread_core::db::count_visible_series_comments(&db, q.series).unwrap_or(0),
+        ),
+    };
+    let Ok((tops, replies)) = page_res else {
         return db_error();
     };
-    let count = mangaread_core::db::count_visible_comments(&db, q.series, q.chapter).unwrap_or(0);
     let muted_until = user.as_ref().and_then(|u| {
         mangaread_core::db::muted_until(&db, u.id, &crate::auth::now_utc_string())
             .ok()
@@ -197,10 +205,11 @@ pub async fn create(
     let viewer = Viewer::from(Some(&user));
     let db = state.db.lock().await;
     if !series_visible(&db, form.series_id, &viewer)
-        || !matches!(
-            mangaread_core::db::find_chapter_in_series(&db, form.series_id, form.chapter_number),
-            Ok(Some(_))
-        )
+        || (form.chapter_number != 0.0
+            && !matches!(
+                mangaread_core::db::find_chapter_in_series(&db, form.series_id, form.chapter_number),
+                Ok(Some(_))
+            ))
     {
         return err(StatusCode::NOT_FOUND, "not_found", "No such chapter.");
     }

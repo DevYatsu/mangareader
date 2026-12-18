@@ -24,8 +24,8 @@ pub const DEFAULT_CACHE_MAX_MB: u64 = 5120;
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// Redirect hops followed, each re-vetted.
 const MAX_REDIRECTS: usize = 3;
-/// Concurrent origin fetches, so one reader cannot fan out against a source.
-const MAX_CONCURRENT_FETCHES: usize = 8;
+/// Concurrent origin fetches, shared across live readers and background pre-warming.
+const MAX_CONCURRENT_FETCHES: usize = 12;
 /// A hit refreshes the LRU timestamp at most this often, to avoid a metadata
 /// write on every request.
 const TOUCH_INTERVAL: Duration = Duration::from_secs(3600);
@@ -64,6 +64,8 @@ pub struct ImageProxy {
     fetch_permits: tokio::sync::Semaphore,
     used_bytes: Arc<AtomicU64>,
     evicting: Arc<std::sync::Mutex<()>>,
+    /// Coalesces concurrent misses for the same cache key so origin is fetched once.
+    in_flight: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>,
     /// Tests fetch from a loopback server; production never sets this.
     allow_private: bool,
 }
@@ -76,6 +78,7 @@ impl ImageProxy {
             fetch_permits: tokio::sync::Semaphore::new(MAX_CONCURRENT_FETCHES),
             used_bytes: Arc::new(AtomicU64::new(0)),
             evicting: Arc::new(std::sync::Mutex::new(())),
+            in_flight: Arc::new(std::sync::Mutex::new(HashMap::new())),
             allow_private: false,
         }
     }
@@ -108,6 +111,12 @@ impl ImageProxy {
         self.path_for(&url_key(url))
     }
 
+    /// Directory for admin-uploaded series cover images. Lives beside the
+    /// cache fan-out but is excluded from eviction (see `cache_files`).
+    pub fn covers_dir(&self) -> PathBuf {
+        self.dir.join("covers")
+    }
+
     /// Recount the bytes on disk. Called once at boot, off the request path.
     pub fn scan_usage(&self) {
         let total: u64 = cache_files(&self.dir).iter().map(|f| f.len).sum();
@@ -136,6 +145,54 @@ impl ImageProxy {
             }
         }
 
+        // Single-flight coalescing: if another request is already fetching this
+        // exact URL, wait for it to finish and read straight from disk.
+        let waiter = {
+            let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(notify) = map.get(&key) {
+                Some(notify.clone())
+            } else {
+                map.insert(key.clone(), Arc::new(tokio::sync::Notify::new()));
+                None
+            }
+        };
+
+        if let Some(notify) = waiter {
+            notify.notified().await;
+            if let Some(bytes) = read_and_touch(path.clone()).await? {
+                if let Some(content_type) = sniff(&bytes) {
+                    return Ok(Image {
+                        bytes,
+                        content_type,
+                        etag,
+                    });
+                }
+            }
+            // Leader failed; fall through and fetch ourselves.
+        }
+
+        // Ensure we always remove our in-flight entry and wake waiters on return.
+        struct FlightGuard {
+            map: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>,
+            key: String,
+        }
+        impl Drop for FlightGuard {
+            fn drop(&mut self) {
+                if let Some(notify) = self
+                    .map
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&self.key)
+                {
+                    notify.notify_waiters();
+                }
+            }
+        }
+        let _flight = FlightGuard {
+            map: self.in_flight.clone(),
+            key: key.clone(),
+        };
+
         let _permit = self
             .fetch_permits
             .acquire()
@@ -146,13 +203,15 @@ impl ImageProxy {
             .await?;
         let content_type = sniff(&bytes).ok_or(ProxyError::NotAnImage)?;
 
-        self.store(&path, &bytes).await?;
-        let used = self
-            .used_bytes
-            .fetch_add(bytes.len() as u64, Ordering::Relaxed)
-            + bytes.len() as u64;
-        if used > cap_bytes {
-            self.evict_in_background(cap_bytes);
+        let newly_stored = self.store_dedup(&path, &bytes).await?;
+        if newly_stored {
+            let used = self
+                .used_bytes
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed)
+                + bytes.len() as u64;
+            if used > cap_bytes {
+                self.evict_in_background(cap_bytes);
+            }
         }
         Ok(Image {
             bytes,
@@ -161,9 +220,59 @@ impl ImageProxy {
         })
     }
 
+    /// Fast disk-existence check so background pre-warming skips already cached pages.
+    pub fn is_cached(&self, url: &str) -> bool {
+        self.path_for(&url_key(url)).exists()
+    }
+
+    /// Download and cache a single image if not already present on disk.
+    /// Returns `true` if the image is now cached (either already present or freshly downloaded).
+    pub async fn warm_one(&self, url: &str, source: &str, cap_bytes: u64) -> bool {
+        if self.is_cached(url) {
+            return true;
+        }
+        match self.get(url, source, cap_bytes).await {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::debug!("image warm failed for {url}: {e}");
+                false
+            }
+        }
+    }
+
     fn path_for(&self, key: &str) -> PathBuf {
         // Two-character fan-out keeps any one directory small.
         self.dir.join(&key[..2]).join(key)
+    }
+
+    /// Content-addressed storage with hard-link deduplication: identical image
+    /// payloads across URLs or sources share a single set of disk blocks under
+    /// `blobs/<2-char>/<sha256>`. Returns `true` when new disk bytes were written.
+    async fn store_dedup(&self, path: &Path, bytes: &[u8]) -> Result<bool, ProxyError> {
+        let mut h = Sha256::new();
+        h.update(bytes);
+        let content_key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let blob_path = self.dir.join("blobs").join(&content_key[..2]).join(&content_key);
+
+        let mut wrote_new_blob = false;
+        if !blob_path.exists() {
+            self.store(&blob_path, bytes).await?;
+            wrote_new_blob = true;
+        }
+
+        let parent = path.parent().expect("cache path has a parent");
+        tokio::fs::create_dir_all(parent).await?;
+        let tmp = parent.join(format!(".link-{}", uuid::Uuid::new_v4()));
+        if tokio::fs::hard_link(&blob_path, &tmp).await.is_ok() {
+            if tokio::fs::rename(&tmp, path).await.is_ok() {
+                return Ok(wrote_new_blob);
+            }
+            let _ = tokio::fs::remove_file(&tmp).await;
+        }
+
+        // Fallback for filesystems without hard links.
+        self.store(path, bytes).await?;
+        Ok(true)
     }
 
     /// Write via a temp file and rename, so a reader never sees half a file.
@@ -200,9 +309,10 @@ impl ImageProxy {
             reqwest::Url::parse(url).map_err(|e| ProxyError::Blocked(e.to_string()))?;
         for _ in 0..=MAX_REDIRECTS {
             let client = self.pinned_client(&current).await?;
-            let mut req = client
-                .get(current.clone())
-                .header(reqwest::header::ACCEPT, "image/*");
+            let mut req = client.get(current.clone()).header(
+                reqwest::header::ACCEPT,
+                "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            );
             if let Some(r) = referer {
                 req = req.header(reqwest::header::REFERER, r);
             }
@@ -413,12 +523,18 @@ struct CacheFile {
 }
 
 /// Every cached image under `dir` (two levels: fan-out dir, then file).
+/// Skips `covers/` (admin uploads, never evicted) and `blobs/` (content-addressed
+/// dedup store, whose fan-out subdirectories are not files).
 fn cache_files(dir: &Path) -> Vec<CacheFile> {
     let mut out = Vec::new();
     let Ok(buckets) = std::fs::read_dir(dir) else {
         return out;
     };
     for bucket in buckets.flatten() {
+        let name = bucket.file_name();
+        if name == "covers" || name == "blobs" {
+            continue;
+        }
         let Ok(files) = std::fs::read_dir(bucket.path()) else {
             continue;
         };

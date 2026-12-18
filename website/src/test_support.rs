@@ -24,7 +24,7 @@ pub struct TestApp {
 }
 
 /// A fresh app over an empty, initialized in-memory database, booted like
-/// production: with zero users, setup is pending.
+/// production: with zero users, setup is pending and a token is armed.
 pub async fn test_app() -> TestApp {
     let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
     mangaread_core::db::init_db(&conn).expect("init db");
@@ -44,33 +44,48 @@ pub async fn test_app() -> TestApp {
         ),
         ..AppState::new(conn)
     });
-    let setup_token = crate::routes::setup::arm_if_needed(&state).await;
+    // The database has zero users, so arm a setup token like `main` would.
+    let setup_token = crate::auth::new_token();
+    *state.setup_token.lock().unwrap() = Some(setup_token.clone());
     TestApp {
         router: crate::app(state.clone()),
         state,
-        setup_token,
+        setup_token: Some(setup_token),
         mailer,
         jobs,
     }
 }
 
-/// A fresh app with setup completed. Returns the admin's session cookie.
+/// A fresh app with an admin account seeded. Returns the admin's session cookie.
 pub async fn app_with_admin() -> (TestApp, String) {
-    let app = test_app().await;
-    let token = app.setup_token.clone().expect("fresh app is armed");
-    let res = app
-        .post_form(
-            "/setup",
-            &[
-                ("token", &token),
-                ("name", "Owner"),
-                ("email", "owner@example.com"),
-                ("password", "correct horse"),
-            ],
-            None,
+    let mut app = test_app().await;
+    let token = crate::auth::new_token();
+    {
+        let db = app.state.db.lock().await;
+        let hash = crate::auth::hash_password("correct horse").unwrap();
+        let id = mangaread_core::db::create_user(
+            &db,
+            &mangaread_core::domain::NewUser {
+                name: "Owner".into(),
+                email: "owner@example.com".into(),
+                password_hash: hash,
+                role: mangaread_core::domain::Role::Admin,
+            },
         )
-        .await;
-    let cookie = res.session.expect("setup logs the admin in");
+        .unwrap();
+        mangaread_core::db::insert_session(
+            &db,
+            id,
+            &token,
+            &crate::auth::session_expires_at(3600),
+            "test",
+        )
+        .unwrap();
+    }
+    // An admin now exists, so disarm the setup token.
+    *app.state.setup_token.lock().unwrap() = None;
+    app.setup_token = None;
+    let cookie = format!("{}={token}", crate::auth::SESSION_COOKIE);
     (app, cookie)
 }
 

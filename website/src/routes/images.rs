@@ -66,6 +66,50 @@ pub async fn page_image(
     }
 }
 
+/// `GET /img/cover/{filename}`: admin-uploaded series covers, served from the
+/// covers directory with immutable caching (the filename carries a content hash).
+pub async fn cover_image(
+    State(state): State<Arc<AppState>>,
+    Path(filename): Path<String>,
+) -> Response {
+    // Strict filename validation: no path traversal, no weird characters.
+    if filename.is_empty()
+        || filename.contains("..")
+        || filename.contains('/')
+        || filename.contains('\\')
+        || !filename
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let path = state.images.covers_dir().join(&filename);
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+
+    let content_type = match filename.rsplit('.').next() {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("avif") => "image/avif",
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+
+    (
+        [
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (header::CACHE_CONTROL, CACHE_CONTROL.to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 /// Admin-set cache cap in MiB, falling back to the default.
 pub fn cache_cap_mb(db: &rusqlite::Connection) -> u64 {
     mangaread_core::db::get_setting(db, image_proxy::CACHE_MAX_MB_KEY)
@@ -141,9 +185,9 @@ mod tests {
     async fn reader_links_the_proxy_never_the_origin() {
         let (app, _) = app_with_admin().await;
         let (_, mid, cid, pid) = seed(&app).await;
-        let html = app.get(&format!("/read/{mid}/{cid}"), None).await.body;
-        assert!(html.contains(&format!("src=\"/img/{pid}?v=")), "{html}");
-        assert!(!html.contains("cdn.source.example"));
+        let body = app.get(&format!("/api/v1/read/{mid}/{cid}"), None).await.body;
+        assert!(body.contains(&format!("/img/{pid}?v=")), "{body}");
+        assert!(!body.contains("cdn.source.example"));
     }
 
     #[tokio::test]

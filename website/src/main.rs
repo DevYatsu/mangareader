@@ -1,6 +1,7 @@
-//! HTTP server and HTML templates for the MangaRead manga library application.
+//! HTTP JSON API & image proxy server for MangaRead.
 //!
-//! This crate provides the web frontend using Axum and Maud templates.
+//! Serves `/api/*`, `/api/v1/*`, `/img/*`, `/auth/*`, and `/health` for the
+//! standalone Astro frontend (`frontend/`).
 
 mod auth;
 mod config;
@@ -10,7 +11,6 @@ mod oauth;
 mod rate_limit;
 mod routes;
 mod scraper_helper;
-mod templates;
 #[cfg(test)]
 mod test_support;
 
@@ -22,7 +22,6 @@ use mangaread_core::db;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tower_http::compression::CompressionLayer;
-use tower_http::services::ServeDir;
 use tracing_subscriber::EnvFilter;
 
 /// Progress for the automatic sequential sync loop.
@@ -38,14 +37,11 @@ pub struct SyncProgress {
 }
 
 /// Shared application state.
-///
-/// Wrapped in `Arc` and accessed via Axum's `State` extractor.
-///
-/// Site branding is resolved per request from the DB-backed settings table
-/// (see [`crate::config::site_config`]); no config is cached here so admin
-/// edits take effect immediately.
 pub struct AppState {
     pub db: Mutex<rusqlite::Connection>,
+    /// One-time token for first-admin setup. `None` once setup is complete
+    /// or when the instance already has users.
+    pub setup_token: std::sync::Mutex<Option<String>>,
     /// Last sync error message (cleared on read).
     pub sync_error: Mutex<Option<String>>,
     /// IDs of manga currently being synced in the background.
@@ -54,16 +50,13 @@ pub struct AppState {
     pub auto_sync: Mutex<SyncProgress>,
     /// Wakes the sync loop early ("Run full sync now").
     pub sync_wake: tokio::sync::Notify,
-    /// Starts a background scrape job; returns whether it started. Routes go
-    /// through this instead of calling the scraper directly, so tests can
-    /// record jobs instead of launching Chromium.
+    /// Starts a background scrape job; returns whether it started.
     pub spawn_job: Arc<dyn Fn(crate::scraper_helper::Job) -> bool + Send + Sync>,
-    /// One-time token required by `/setup` while the instance has no users.
-    /// `None` once setup is complete (or was never needed).
-    pub setup_token: Mutex<Option<String>>,
     /// Outbound mail (SMTP in production, in-memory in tests).
+    #[allow(dead_code)]
     pub mailer: Arc<dyn crate::email::Mailer>,
     /// Sliding-window limits for mail-sending endpoints.
+    #[allow(dead_code)]
     pub rate_limiter: crate::rate_limit::RateLimiter,
     /// Fetches and caches reader page images (`/img/{page_id}`).
     pub images: crate::image_proxy::ImageProxy,
@@ -74,6 +67,7 @@ impl AppState {
     pub fn new(conn: rusqlite::Connection) -> Self {
         AppState {
             db: Mutex::new(conn),
+            setup_token: std::sync::Mutex::new(None),
             sync_error: Mutex::new(None),
             syncing_manga_ids: Mutex::new(Vec::new()),
             auto_sync: Mutex::new(SyncProgress {
@@ -84,176 +78,20 @@ impl AppState {
             }),
             sync_wake: tokio::sync::Notify::new(),
             spawn_job: Arc::new(crate::scraper_helper::spawn_job),
-            setup_token: Mutex::new(None),
-            mailer: Arc::new(crate::email::SmtpMailer),
+            mailer: Arc::new(crate::email::ResendMailer),
             rate_limiter: crate::rate_limit::RateLimiter::default(),
             images: crate::image_proxy::ImageProxy::from_env(),
         }
     }
 }
 
-/// Build the full router. Kept separate from `main` so tests can drive every
-/// route in-process without binding a port or starting the sync loop.
+/// Build the full API router.
 pub fn app(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/", get(crate::routes::home::home))
-        .route("/series", get(crate::routes::series::series_list))
-        .route("/series/{id}", get(crate::routes::series::series_detail))
-        .route("/library", get(crate::routes::library::library_page))
-        .route(
-            "/library/{series_id}",
-            post(crate::routes::library::set_shelf),
-        )
-        .route(
-            "/bookmarks",
-            get(|| async { axum::response::Redirect::permanent("/library") }),
-        )
-        .route(
-            "/login",
-            get(crate::routes::auth_pages::login_page)
-                .post(crate::routes::auth_pages::login_submit),
-        )
-        .route(
-            "/register",
-            get(crate::routes::signup::register_page).post(crate::routes::signup::register_submit),
-        )
-        .route(
-            "/register/{token}",
-            get(crate::routes::signup::complete_page).post(crate::routes::signup::complete_submit),
-        )
-        .route("/logout", post(crate::routes::auth_pages::logout))
-        .route(
-            "/forgot",
-            get(crate::routes::password_reset::forgot_page)
-                .post(crate::routes::password_reset::forgot_submit),
-        )
-        .route(
-            "/reset/{token}",
-            get(crate::routes::password_reset::reset_page)
-                .post(crate::routes::password_reset::reset_submit),
-        )
         .route("/auth/{provider}", get(crate::routes::oauth::oauth_start))
         .route(
             "/auth/{provider}/callback",
             get(crate::routes::oauth::oauth_callback),
-        )
-        .route(
-            "/setup",
-            get(crate::routes::setup::setup_page).post(crate::routes::setup::setup_submit),
-        )
-        .route("/settings", get(crate::routes::settings::settings_page))
-        .route(
-            "/settings/profile",
-            post(crate::routes::settings::profile_submit),
-        )
-        .route(
-            "/settings/password",
-            post(crate::routes::settings::password_submit),
-        )
-        .route("/admin", get(crate::routes::admin::dashboard))
-        .route(
-            "/admin/branding",
-            get(crate::routes::admin::branding_page).post(crate::routes::admin::branding_submit),
-        )
-        .route(
-            "/admin/email",
-            get(crate::routes::admin_email::email_page)
-                .post(crate::routes::admin_email::email_submit),
-        )
-        .route(
-            "/admin/email/test",
-            post(crate::routes::admin_email::email_test),
-        )
-        .route(
-            "/admin/series",
-            get(crate::routes::admin_series::series_list),
-        )
-        .route(
-            "/admin/series/{id}",
-            get(crate::routes::admin_series::series_edit),
-        )
-        .route(
-            "/admin/series/{id}/rename",
-            post(crate::routes::admin_series::series_rename),
-        )
-        .route(
-            "/admin/series/{id}/cover",
-            post(crate::routes::admin_series::series_cover),
-        )
-        .route(
-            "/admin/series/{id}/hide",
-            post(crate::routes::admin_series::series_hide),
-        )
-        .route(
-            "/admin/series/{id}/merge",
-            post(crate::routes::admin_series::series_merge),
-        )
-        .route(
-            "/admin/manga/{id}/split",
-            post(crate::routes::admin_series::manga_split),
-        )
-        .route(
-            "/admin/sources",
-            get(crate::routes::admin_sync::sources_page),
-        )
-        .route(
-            "/admin/sources/{name}/toggle",
-            post(crate::routes::admin_sync::source_toggle),
-        )
-        .route(
-            "/admin/sources/{name}/scan",
-            post(crate::routes::admin_sync::source_scan),
-        )
-        .route(
-            "/admin/image-cache",
-            post(crate::routes::admin_sync::image_cache_cap),
-        )
-        .route("/admin/sync", get(crate::routes::admin_sync::sync_page))
-        .route(
-            "/admin/sync/run",
-            post(crate::routes::admin_sync::sync_run_now),
-        )
-        .route(
-            "/admin/sync/retry/{id}",
-            post(crate::routes::admin_sync::sync_retry),
-        )
-        .route("/admin/users", get(crate::routes::admin::users_page))
-        .route(
-            "/admin/users/{id}/role",
-            post(crate::routes::admin::user_set_role),
-        )
-        .route(
-            "/admin/users/{id}/ban",
-            post(crate::routes::admin::user_set_banned),
-        )
-        .route(
-            "/admin/users/{id}/reset-link",
-            post(crate::routes::admin::user_reset_link),
-        )
-        .route("/mod/reports", get(crate::routes::moderation::reports_page))
-        .route(
-            "/mod/comments/{id}/hide",
-            post(crate::routes::moderation::hide),
-        )
-        .route(
-            "/mod/comments/{id}/dismiss",
-            post(crate::routes::moderation::dismiss),
-        )
-        .route(
-            "/mod/users/{id}/mute",
-            post(crate::routes::moderation::mute),
-        )
-        .route("/terms", get(crate::routes::legal::terms))
-        .route("/privacy", get(crate::routes::legal::privacy))
-        // Readers never see sources (spec Slice D); old links land on the grid.
-        .route(
-            "/source/{source}",
-            get(|| async { axum::response::Redirect::permanent("/series") }),
-        )
-        .route("/manga/{id}", get(crate::routes::manga::manga_detail))
-        .route(
-            "/read/{manga_id}/{chapter_id}",
-            get(crate::routes::reader::chapter_reader),
         )
         .route(
             "/api/check-manga/{id}",
@@ -313,32 +151,129 @@ pub fn app(state: Arc<AppState>) -> Router {
             post(crate::routes::comments::restore),
         )
         .route("/img/{page_id}", get(crate::routes::images::page_image))
-        .route("/health", get(crate::routes::health::health))
         .route(
-            "/favicon.ico",
-            get(|| async { axum::response::Redirect::permanent("/static/favicon.svg") }),
+            "/img/cover/{filename}",
+            get(crate::routes::images::cover_image),
         )
-        .nest_service(
-            "/static",
-            ServeDir::new(
-                std::env::var("MANGAREAD_STATIC_DIR")
-                    .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/static").to_string()),
-            ),
+        .route("/api/v1/meta", get(crate::routes::api_v1::meta))
+        .route("/api/v1/setup", post(crate::routes::api_v1::complete_setup))
+        .route("/api/v1/home", get(crate::routes::api_v1::home))
+        .route("/api/v1/series", get(crate::routes::api_v1::series_list))
+        .route(
+            "/api/v1/series/{id}",
+            get(crate::routes::api_v1::series_detail),
         )
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::routes::setup::setup_gate,
-        ))
+        .route(
+            "/api/v1/read/{manga_id}/{chapter_id}",
+            get(crate::routes::api_v1::read_chapter),
+        )
+        .route("/api/v1/library", get(crate::routes::api_v1::library))
+        .route(
+            "/api/v1/library/{series_id}",
+            post(crate::routes::api_v1::set_shelf),
+        )
+        .route("/api/v1/auth/login", post(crate::routes::api_v1::auth_login))
+        .route(
+            "/api/v1/auth/logout",
+            post(crate::routes::api_v1::auth_logout),
+        )
+        .route(
+            "/api/v1/settings/profile",
+            post(crate::routes::api_v1::update_profile),
+        )
+        .route(
+            "/api/v1/settings/password",
+            post(crate::routes::api_v1::update_password),
+        )
+        .route("/api/v1/legal/{kind}", get(crate::routes::api_v1::legal))
+        .route(
+            "/api/v1/admin/overview",
+            get(crate::routes::api_v1_admin::overview),
+        )
+        .route(
+            "/api/v1/admin/branding",
+            get(crate::routes::api_v1_admin::get_branding)
+                .post(crate::routes::api_v1_admin::save_branding),
+        )
+        .route(
+            "/api/v1/admin/series",
+            get(crate::routes::api_v1_admin::list_series),
+        )
+        .route(
+            "/api/v1/admin/series/{id}",
+            post(crate::routes::api_v1_admin::mutate_series),
+        )
+        .route(
+            "/api/v1/admin/series/{id}/cover",
+            post(crate::routes::api_v1_admin::upload_series_cover)
+                .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v1/admin/sources",
+            get(crate::routes::api_v1_admin::list_sources),
+        )
+        .route(
+            "/api/v1/admin/sources/{name}/toggle",
+            post(crate::routes::api_v1_admin::toggle_source),
+        )
+        .route(
+            "/api/v1/admin/sources/{name}/scan",
+            post(crate::routes::api_v1_admin::scan_source),
+        )
+        .route(
+            "/api/v1/admin/image-cache",
+            post(crate::routes::api_v1_admin::set_cache_cap),
+        )
+        .route(
+            "/api/v1/admin/sync",
+            get(crate::routes::api_v1_admin::list_sync_runs),
+        )
+        .route(
+            "/api/v1/admin/sync/run",
+            post(crate::routes::api_v1_admin::run_sync_now),
+        )
+        .route(
+            "/api/v1/admin/sync/retry/{id}",
+            post(crate::routes::api_v1_admin::retry_sync_run),
+        )
+        .route(
+            "/api/v1/admin/users",
+            get(crate::routes::api_v1_admin::list_users),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/role",
+            post(crate::routes::api_v1_admin::set_user_role),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/ban",
+            post(crate::routes::api_v1_admin::set_user_ban),
+        )
+        .route(
+            "/api/v1/admin/email",
+            get(crate::routes::api_v1_admin::get_email)
+                .post(crate::routes::api_v1_admin::save_email),
+        )
+        .route(
+            "/api/v1/admin/email/test",
+            post(crate::routes::api_v1_admin::test_email),
+        )
+        .route(
+            "/api/v1/mod/reports",
+            get(crate::routes::api_v1_admin::list_reports),
+        )
+        .route(
+            "/api/v1/mod/comments/{id}/hide",
+            post(crate::routes::api_v1_admin::hide_comment),
+        )
+        .route(
+            "/api/v1/mod/comments/{id}/dismiss",
+            post(crate::routes::api_v1_admin::dismiss_report),
+        )
+        .route("/health", get(crate::routes::health::health))
         .layer(CompressionLayer::new())
         .with_state(state)
 }
 
-/// Application entrypoint.
-///
-/// Initializes tracing, opens the SQLite database (with WAL mode and a busy
-/// timeout so background scrapers do not block reads), seeds sample data,
-/// builds the Axum router with all routes and static file serving, then
-/// binds to `0.0.0.0:3000`.
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -356,21 +291,31 @@ async fn main() -> anyhow::Result<()> {
 
     let state = Arc::new(AppState::new(conn));
     {
+        let db = state.db.lock().await;
+        if mangaread_core::db::count_users(&db).unwrap_or(0) == 0 {
+            let token = std::env::var("SETUP_TOKEN")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(crate::auth::new_token);
+            *state.setup_token.lock().unwrap() = Some(token.clone());
+            tracing::info!(
+                "First-time setup required. Open /setup?token={} or use token: {}",
+                token,
+                token
+            );
+        }
+    }
+    {
         let state = state.clone();
-        // Counting a large cache walks every file; keep it off the boot path.
         tokio::task::spawn_blocking(move || state.images.scan_usage());
     }
-    crate::routes::setup::arm_if_needed(&state).await;
 
-    // Start the background sync loop (scan → sequential sync → sleep → repeat).
     tracing::info!("starting background sync loop...");
     crate::scraper_helper::start_sync_loop(state.clone());
 
     let app = app(state);
-
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
-    tracing::info!("listening on http://0.0.0.0:3000");
-    // Connect info feeds `ClientIp`, which keys the sign-up rate limits.
+    tracing::info!("API listening on http://0.0.0.0:3000");
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),

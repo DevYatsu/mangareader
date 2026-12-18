@@ -35,16 +35,10 @@ fn state_cookie_with_secure(value: &str, max_age_secs: i64, secure: bool) -> Str
     cookie
 }
 
-fn error_page(cfg: &crate::config::SiteConfig, msg: &str, user: Option<&AuthUser>) -> Response {
+fn error_page(_cfg: &crate::config::SiteConfig, msg: &str, _user: Option<&AuthUser>) -> Response {
     (
         StatusCode::BAD_REQUEST,
-        crate::templates::layout::page(
-            cfg,
-            "Login",
-            crate::templates::layout::Nav::None,
-            user,
-            crate::templates::layout::error_content("Login failed", msg),
-        ),
+        axum::Json(serde_json::json!({ "ok": false, "error": msg })),
     )
         .into_response()
 }

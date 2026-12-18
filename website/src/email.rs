@@ -1,29 +1,32 @@
-//! Outbound email: the [`Mailer`] port, its SMTP adapter, and sign-up policy.
+//! Outbound email via Resend (`https://api.resend.com/emails`) and sign-up policy.
 //!
 //! Handlers read [`MailSettings`] while holding the DB lock, release the
-//! lock, and only then call [`Mailer::send`], so a slow SMTP server never
+//! lock, and only then call [`Mailer::send`], so a slow HTTP request never
 //! blocks other requests on the database mutex.
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 
-/// SMTP settings resolved from `site_settings` over the environment.
+pub const RESEND_API_KEY_SETTING: &str = "resend_api_key";
+pub const EMAIL_FROM_SETTING: &str = "email_from";
+pub const ALLOW_UNVERIFIED_KEY: &str = "allow_unverified_signup";
+
+/// Resend settings resolved from `site_settings` over the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailSettings {
-    /// lettre URL, e.g. `smtps://user:pass@smtp.example.com` or
-    /// `smtp://smtp.example.com:587?tls=required`.
-    pub url: String,
-    /// `From:` header, e.g. `MangaRead <noreply@example.com>`.
+    /// Resend API key (`re_...`).
+    pub api_key: String,
+    /// `From:` header, e.g. `MangaRead <noreply@yourdomain.com>`.
     pub from: String,
 }
 
 impl MailSettings {
-    /// `None` when no SMTP URL is configured anywhere.
+    /// `None` when no Resend API key is configured anywhere.
     pub fn load(conn: &rusqlite::Connection) -> Option<Self> {
-        let url = setting_or_env(conn, "smtp_url", "SMTP_URL")?;
-        let from = setting_or_env(conn, "smtp_from", "SMTP_FROM")
-            .unwrap_or_else(|| "MangaRead <noreply@localhost>".to_string());
-        Some(MailSettings { url, from })
+        let api_key = setting_or_env(conn, RESEND_API_KEY_SETTING, "RESEND_API_KEY")?;
+        let from = setting_or_env(conn, EMAIL_FROM_SETTING, "EMAIL_FROM")
+            .unwrap_or_else(|| "MangaRead <onboarding@resend.dev>".to_string());
+        Some(MailSettings { api_key, from })
     }
 }
 
@@ -36,19 +39,18 @@ fn setting_or_env(conn: &rusqlite::Connection, key: &str, env: &str) -> Option<S
         .or_else(|| std::env::var(env).ok().filter(|v| !v.trim().is_empty()))
 }
 
-/// How `/register` behaves, decided by the admin's email setup.
+/// How `/register` behaves, decided by the admin's Resend setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignupMode {
     /// Email first; the account is created from the emailed link.
     Email,
-    /// No SMTP, and the admin explicitly allowed unverified sign-up.
+    /// No Resend key, and the admin explicitly allowed unverified sign-up.
     Direct,
-    /// No SMTP and unverified sign-up is off (the default).
+    /// No Resend key and unverified sign-up is off (the default).
     Closed,
 }
 
-pub const ALLOW_UNVERIFIED_KEY: &str = "allow_unverified_signup";
-
+#[allow(dead_code)]
 pub fn signup_mode(conn: &rusqlite::Connection) -> SignupMode {
     if MailSettings::load(conn).is_some() {
         SignupMode::Email
@@ -64,13 +66,13 @@ pub fn signup_mode(conn: &rusqlite::Connection) -> SignupMode {
     }
 }
 
-/// SHA-256 of a link token, hex-encoded. Only this hash is stored, so a
-/// database leak does not hand out working links.
+/// SHA-256 of a link token, hex-encoded.
+#[allow(dead_code)]
 pub fn token_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
-/// The outbound-mail port (Strategy pattern): production uses SMTP, tests
+/// The outbound-mail port (Strategy pattern): production uses Resend, tests
 /// record messages in memory.
 #[async_trait]
 pub trait Mailer: Send + Sync {
@@ -83,13 +85,11 @@ pub trait Mailer: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// SMTP adapter. Builds a transport per message so admin edits to the
-/// settings apply without a restart; at 1-20 users the reconnect cost is
-/// negligible.
-pub struct SmtpMailer;
+/// Resend HTTP API adapter (`POST https://api.resend.com/emails`).
+pub struct ResendMailer;
 
 #[async_trait]
-impl Mailer for SmtpMailer {
+impl Mailer for ResendMailer {
     async fn send(
         &self,
         settings: &MailSettings,
@@ -97,31 +97,30 @@ impl Mailer for SmtpMailer {
         subject: &str,
         body: &str,
     ) -> Result<(), String> {
-        use lettre::{
-            AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-            message::header::ContentType,
-        };
-        let message = Message::builder()
-            .from(
-                settings
-                    .from
-                    .parse()
-                    .map_err(|e| format!("from address: {e}"))?,
-            )
-            .to(to.parse().map_err(|e| format!("to address: {e}"))?)
-            .subject(subject)
-            .header(ContentType::TEXT_PLAIN)
-            .body(body.to_string())
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
             .map_err(|e| e.to_string())?;
-        let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(&settings.url)
-            .map_err(|e| format!("SMTP URL: {e}"))?
-            .timeout(Some(std::time::Duration::from_secs(15)))
-            .build();
-        transport
-            .send(message)
+
+        let res = client
+            .post("https://api.resend.com/emails")
+            .bearer_auth(&settings.api_key)
+            .json(&serde_json::json!({
+                "from": settings.from,
+                "to": [to],
+                "subject": subject,
+                "text": body,
+            }))
+            .send()
             .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("Resend request failed: {e}"))?;
+
+        if res.status().is_success() {
+            return Ok(());
+        }
+        let status = res.status();
+        let err_body = res.text().await.unwrap_or_default();
+        Err(format!("Resend error ({status}): {err_body}"))
     }
 }
 
@@ -151,31 +150,6 @@ impl Mailer for MemoryMailer {
 }
 
 #[cfg(test)]
-impl MemoryMailer {
-    /// The first `http…/{path}/{token}` link in the newest message to `to`.
-    pub fn last_link_to(&self, to: &str, path: &str) -> Option<String> {
-        let sent = self.sent.lock().unwrap();
-        let (_, _, body) = sent.iter().rev().find(|(t, _, _)| t == to)?;
-        let marker = format!("/{path}/");
-        let start = body.find(&marker)? + marker.len();
-        let token: String = body[start..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect();
-        Some(format!("/{path}/{token}"))
-    }
-
-    pub fn count_to(&self, to: &str) -> usize {
-        self.sent
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(t, ..)| t == to)
-            .count()
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -191,14 +165,13 @@ mod tests {
     fn signup_mode_defaults_to_closed_and_respects_settings() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         mangaread_core::db::init_db(&conn).unwrap();
-        // Tests must not depend on the developer's SMTP_URL.
-        if std::env::var("SMTP_URL").is_ok() {
+        if std::env::var("RESEND_API_KEY").is_ok() {
             return;
         }
         assert_eq!(signup_mode(&conn), SignupMode::Closed);
         mangaread_core::db::set_setting(&conn, ALLOW_UNVERIFIED_KEY, "1", 1).unwrap();
         assert_eq!(signup_mode(&conn), SignupMode::Direct);
-        mangaread_core::db::set_setting(&conn, "smtp_url", "smtp://localhost:2525", 1).unwrap();
+        mangaread_core::db::set_setting(&conn, RESEND_API_KEY_SETTING, "re_test_123", 1).unwrap();
         assert_eq!(signup_mode(&conn), SignupMode::Email);
     }
 }
