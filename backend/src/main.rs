@@ -20,7 +20,9 @@ use axum::{
 };
 use mangaread_core::db;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio::sync::watch;
 use tower_http::compression::CompressionLayer;
 use tracing_subscriber::EnvFilter;
 
@@ -315,8 +317,18 @@ async fn main() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(move || state.images.scan_usage());
     }
 
+    // Shutdown broadcast: a single signal-handler task flips this watch
+    // channel; the HTTP server, the sync loop, and the scraper workers all
+    // observe it.
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        wait_for_exit_signal().await;
+        let _ = shutdown_tx.send(true);
+        tracing::info!("shutdown signal received");
+    });
+
     tracing::info!("starting background sync loop...");
-    crate::scraper_helper::start_sync_loop(state.clone());
+    let sync_handle = crate::scraper_helper::start_sync_loop(state.clone(), shutdown_rx.clone());
 
     let app = app(state);
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
@@ -325,7 +337,42 @@ async fn main() -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
+    .with_graceful_shutdown(wait_for_shutdown(shutdown_rx))
     .await?;
 
+    // Bounded wait for the sync loop and its workers to quit their drivers.
+    if tokio::time::timeout(Duration::from_secs(5), sync_handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("sync loop did not stop within 5s of shutdown");
+    }
+    tracing::info!("shutdown complete");
+
     Ok(())
+}
+
+/// Resolve on Ctrl+C, or SIGTERM on Unix.
+async fn wait_for_exit_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = sigterm.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Resolve once the shutdown broadcast fires (or the sender is gone).
+async fn wait_for_shutdown(mut rx: watch::Receiver<bool>) {
+    while !*rx.borrow() {
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
 }

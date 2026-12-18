@@ -5,11 +5,11 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use thirtyfour::CapabilitiesHelper;
 use thirtyfour::ChromiumLikeCapabilities;
 use thirtyfour::manager::BrowserKind;
+use tokio::sync::watch;
 
 use crate::AppState;
 
@@ -52,9 +52,21 @@ static WARM_SEMAPHORE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
 static APP_STATE_WEAK: std::sync::LazyLock<std::sync::Mutex<Option<std::sync::Weak<AppState>>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
-/// Set when a shutdown signal (Ctrl+C / SIGTERM) is received. Workers stop
-/// pulling new jobs and downgrade connection-error logs to debug.
-static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+/// Shutdown broadcast receiver, set when the sync loop starts so on-demand
+/// `run_job` tasks (each on its own OS thread) observe shutdown the same way
+/// pool workers do.
+static SHUTDOWN_RX: std::sync::LazyLock<std::sync::Mutex<Option<watch::Receiver<bool>>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Shutdown receiver for scraper threads that did not inherit one, or a
+/// never-firing receiver when the sync loop never started.
+fn current_shutdown_rx() -> watch::Receiver<bool> {
+    SHUTDOWN_RX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| watch::channel(false).1)
+}
 
 /// True when an error message indicates the WebDriver session or chromedriver
 /// process died (connection refused, invalid session, timeout, etc.).
@@ -384,8 +396,9 @@ async fn run_job_with_driver(
     engine: &scraper::engine::ScraperEngine,
     driver: &thirtyfour::WebDriver,
     db: &rusqlite::Connection,
+    shutdown_rx: &watch::Receiver<bool>,
 ) -> Result<usize, String> {
-    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+    if *shutdown_rx.borrow() {
         tracing::debug!("{job:?} skipped: shutting down");
         return Err("shutting down".to_string());
     }
@@ -404,7 +417,7 @@ async fn run_job_with_driver(
     }
     .map_err(|e| format!("{e:#}"));
 
-    let shutting_down = SHUTTING_DOWN.load(Ordering::SeqCst);
+    let shutting_down = *shutdown_rx.borrow();
     let conn_error = outcome
         .as_ref()
         .err()
@@ -441,6 +454,13 @@ async fn run_job_with_driver(
     outcome
 }
 
+/// Quit a WebDriver with a hard bound so a hung chromedriver cannot stall
+/// shutdown; thirtyfour sees the session quit and skips its fallback
+/// synchronous-teardown warning.
+async fn quit_driver(driver: thirtyfour::WebDriver) {
+    let _ = tokio::time::timeout(Duration::from_secs(2), driver.quit()).await;
+}
+
 /// Run one job with its own browser and DB connection, recording it in
 /// `sync_runs`. Returns the item count or the error message.
 ///
@@ -452,10 +472,9 @@ pub(crate) async fn run_job(job: Job) -> Result<usize, String> {
     let driver = create_webdriver(build_chrome_caps())
         .await
         .map_err(|e| format!("WebDriver error: {e}"))?;
-    let outcome = run_job_with_driver(&job, &engine, &driver, &db).await;
-    if let Err(e) = driver.quit().await {
-        tracing::warn!("driver quit error: {e:?}");
-    }
+    let shutdown_rx = current_shutdown_rx();
+    let outcome = run_job_with_driver(&job, &engine, &driver, &db, &shutdown_rx).await;
+    quit_driver(driver).await;
     if let Ok(n) = &outcome {
         warm_chapter_if_needed(app_state(), &db, &job, *n);
     }
@@ -598,73 +617,64 @@ pub(crate) fn spawn_job(job: Job) -> bool {
 /// Days of sync history kept for the admin pages.
 const SYNC_HISTORY_DAYS: i64 = 30;
 
-/// Start the automatic sync loop in the background.
+/// Start the automatic sync loop on the caller's runtime, returning its task
+/// handle. The blocking worker-pool joins are offloaded via `spawn_blocking`.
 ///
 /// # Flow
 /// 1. **Scan** — each source is scanned as its own recorded job, so one
 ///    broken source cannot block the others
 /// 2. **Sync** — manga that are unsynced or stale sync in parallel, at most
-///    [`MAX_CONCURRENT_SYNCS`] at a time, each on its own OS thread
+///    `scraper_concurrency()` at a time, each on its own OS thread
 /// 3. **Sleep** — waits [`SYNC_INTERVAL_SECS`], or until an admin presses
-///    "Run full sync now" ([`AppState::sync_wake`])
-pub fn start_sync_loop(state: Arc<AppState>) {
+///    "Run full sync now" ([`AppState::sync_wake`]) or shutdown is broadcast
+///    on `shutdown_rx`, which wakes the sleep immediately
+pub fn start_sync_loop(
+    state: Arc<AppState>,
+    shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
     *APP_STATE_WEAK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&state));
-    spawn_scraper(move || async move {
-        // Spawn a lightweight signal handler that flips SHUTTING_DOWN so
-        // workers stop pulling new jobs and downgrade connection-error logs.
-        tokio::spawn(async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{SignalKind, signal};
-                if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {}
-                        _ = sigterm.recv() => {}
-                    }
-                } else {
-                    let _ = tokio::signal::ctrl_c().await;
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-            SHUTTING_DOWN.store(true, Ordering::SeqCst);
-            tracing::info!("shutdown signal received, sync workers will stop");
-        });
-
+    *SHUTDOWN_RX.lock().unwrap_or_else(|e| e.into_inner()) = Some(shutdown_rx.clone());
+    tokio::spawn(async move {
         if let Ok(db) = open_db() {
             match mangaread_core::db::fail_interrupted_sync_runs(&db) {
                 Ok(n) if n > 0 => tracing::warn!("marked {n} interrupted sync runs as failed"),
                 _ => {}
             }
         }
+        let mut shutdown_rx = shutdown_rx;
         loop {
-            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            if *shutdown_rx.borrow() {
                 tracing::info!("sync loop: shutting down");
                 break;
             }
-            run_pass(&state).await;
+            run_pass(&state, &shutdown_rx).await;
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(SYNC_INTERVAL_SECS)) => {}
                 _ = state.sync_wake.notified() => {
                     tracing::info!("sync loop: woken by admin");
                 }
+                _ = shutdown_rx.changed() => {}
             }
         }
-    });
+    })
 }
 
 /// Process a queue of jobs using a work-stealing pool of persistent browser
 /// workers. Each worker reuses a single ChromeDriver session across up to
 /// [`MAX_JOBS_PER_DRIVER`] jobs before recycling, eliminating per-job browser
 /// startup overhead.
-fn run_job_pool(
-    state: &Arc<AppState>,
+///
+/// Workers watch `shutdown_rx`: they stop pulling jobs, abandon in-flight
+/// jobs on shutdown, and quit their driver before exiting. The worker threads
+/// are joined via `spawn_blocking` so a long pass never stalls the async
+/// executor.
+async fn run_job_pool(
+    state: Arc<AppState>,
     jobs: Vec<Job>,
     workers: usize,
     track_progress: bool,
     progress_base: i64,
+    shutdown_rx: watch::Receiver<bool>,
 ) {
     if jobs.is_empty() {
         return;
@@ -678,6 +688,7 @@ fn run_job_pool(
             let queue = queue.clone();
             let state = state.clone();
             let completed = completed.clone();
+            let shutdown_rx = shutdown_rx.clone();
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Runtime::new().expect("sync worker rt");
                 rt.block_on(async move {
@@ -691,7 +702,7 @@ fn run_job_pool(
                     let mut initial_launch = true;
 
                     loop {
-                        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                        if *shutdown_rx.borrow() {
                             tracing::debug!(
                                 "sync worker {worker_idx}: shutting down, stopping"
                             );
@@ -707,7 +718,7 @@ fn run_job_pool(
 
                         if driver.is_none() || jobs_on_driver >= MAX_JOBS_PER_DRIVER {
                             if let Some(old) = driver.take() {
-                                let _ = old.quit().await;
+                                quit_driver(old).await;
                             }
                             if initial_launch {
                                 initial_launch = false;
@@ -737,32 +748,54 @@ fn run_job_pool(
                         }
 
                         if let Some(ref d) = driver {
-                            let mut res = run_job_with_driver(&job, &engine, d, &db).await;
+                            // Wake immediately on shutdown instead of waiting
+                            // out a slow page load; the run row left `running`
+                            // is cleaned up by fail_interrupted_sync_runs on
+                            // next boot.
+                            let mut wake = shutdown_rx.clone();
+                            let mut res = tokio::select! {
+                                res = run_job_with_driver(&job, &engine, d, &db, &shutdown_rx) => res,
+                                _ = wake.changed() => {
+                                    tracing::debug!(
+                                        "sync worker {worker_idx}: shutdown during {job:?}, stopping"
+                                    );
+                                    break;
+                                }
+                            };
                             jobs_on_driver += 1;
 
                             // Dead driver (chromedriver crashed, session lost):
                             // recycle the browser and retry the job once.
                             if let Err(ref msg) = res
                                 && is_driver_dead_error(msg)
-                                && !SHUTTING_DOWN.load(Ordering::Relaxed)
+                                && !*shutdown_rx.borrow()
                             {
                                 tracing::warn!(
                                     "sync worker {worker_idx}: driver died, recycling: {msg}"
                                 );
                                 if let Some(old) = driver.take() {
-                                    let _ = old.quit().await;
+                                    quit_driver(old).await;
                                 }
                                 jobs_on_driver = 0;
                                 match create_webdriver(build_chrome_caps()).await {
                                     Ok(d) => {
                                         driver = Some(d);
-                                        res = run_job_with_driver(
-                                            &job,
-                                            &engine,
-                                            driver.as_ref().unwrap(),
-                                            &db,
-                                        )
-                                        .await;
+                                        let mut wake = shutdown_rx.clone();
+                                        res = tokio::select! {
+                                            res = run_job_with_driver(
+                                                &job,
+                                                &engine,
+                                                driver.as_ref().unwrap(),
+                                                &db,
+                                                &shutdown_rx,
+                                            ) => res,
+                                            _ = wake.changed() => {
+                                                tracing::debug!(
+                                                    "sync worker {worker_idx}: shutdown during retry of {job:?}, stopping"
+                                                );
+                                                break;
+                                            }
+                                        };
                                         jobs_on_driver += 1;
                                     }
                                     Err(e) => {
@@ -786,22 +819,25 @@ fn run_job_pool(
                     }
 
                     if let Some(old) = driver.take() {
-                        let _ = old.quit().await;
+                        quit_driver(old).await;
                     }
                 });
             })
         })
         .collect();
 
-    for h in handles {
-        let _ = h.join();
-    }
+    let _ = tokio::task::spawn_blocking(move || {
+        for h in handles {
+            let _ = h.join();
+        }
+    })
+    .await;
 }
 
 /// One full scan + manga + chapter sync pass. After catalog sync, all
 /// chapters without scraped pages are fetched and their images pre-warmed
 /// in the background so readers never wait on a cold cache.
-async fn run_pass(state: &Arc<AppState>) {
+async fn run_pass(state: &Arc<AppState>, shutdown_rx: &watch::Receiver<bool>) {
     {
         let mut p = state.auto_sync.lock().await;
         p.running = true;
@@ -820,9 +856,17 @@ async fn run_pass(state: &Arc<AppState>) {
         .filter(|source| !disabled.contains(source))
         .map(Job::Scan)
         .collect();
-    run_job_pool(state, scan_jobs, concurrency, false, 0);
+    run_job_pool(
+        state.clone(),
+        scan_jobs,
+        concurrency,
+        false,
+        0,
+        shutdown_rx.clone(),
+    )
+    .await;
 
-    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+    if *shutdown_rx.borrow() {
         tracing::info!("sync loop: shutting down after scan phase");
         let mut p = state.auto_sync.lock().await;
         p.running = false;
@@ -846,9 +890,17 @@ async fn run_pass(state: &Arc<AppState>) {
     state.auto_sync.lock().await.total = manga_total;
 
     let manga_jobs: Vec<Job> = manga_ids.into_iter().map(Job::Manga).collect();
-    run_job_pool(state, manga_jobs, concurrency, true, 0);
+    run_job_pool(
+        state.clone(),
+        manga_jobs,
+        concurrency,
+        true,
+        0,
+        shutdown_rx.clone(),
+    )
+    .await;
 
-    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+    if *shutdown_rx.borrow() {
         tracing::info!("sync loop: shutting down after manga phase");
         let mut p = state.auto_sync.lock().await;
         p.running = false;
@@ -875,7 +927,15 @@ async fn run_pass(state: &Arc<AppState>) {
                 tracing::info!("sync loop: scraping {n} chapters needing pages");
                 state.auto_sync.lock().await.total = manga_total + n;
                 let chapter_jobs: Vec<Job> = chapter_ids.into_iter().map(Job::Chapter).collect();
-                run_job_pool(state, chapter_jobs, concurrency, true, manga_total);
+                run_job_pool(
+                    state.clone(),
+                    chapter_jobs,
+                    concurrency,
+                    true,
+                    manga_total,
+                    shutdown_rx.clone(),
+                )
+                .await;
                 chapters_done = n;
             }
         }
@@ -898,7 +958,15 @@ async fn run_pass(state: &Arc<AppState>) {
                 tracing::info!("sync loop: scraping {n} chapters needing pages");
                 state.auto_sync.lock().await.total = manga_total + n;
                 let chapter_jobs: Vec<Job> = chapter_ids.into_iter().map(Job::Chapter).collect();
-                run_job_pool(state, chapter_jobs, concurrency, true, manga_total);
+                run_job_pool(
+                    state.clone(),
+                    chapter_jobs,
+                    concurrency,
+                    true,
+                    manga_total,
+                    shutdown_rx.clone(),
+                )
+                .await;
                 chapters_done = n;
             }
         }
