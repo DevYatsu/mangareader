@@ -47,8 +47,7 @@ fn bad_request(msg: &str) -> Response {
         .into_response()
 }
 
-/// Statuses the JS client actually sends (`website/static/app.js`
-/// `setChapterStatus`, `auth.js` `pushProgress` default).
+/// Reading statuses accepted from the frontend client.
 fn valid_status(s: &str) -> bool {
     matches!(s, "unread" | "started" | "finished")
 }

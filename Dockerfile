@@ -6,13 +6,13 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY mangaread-core/Cargo.toml mangaread-core/
 COPY scraper/Cargo.toml scraper/
-COPY website/Cargo.toml website/
-RUN mkdir -p mangaread-core/src scraper/src website/src && \
+COPY backend/Cargo.toml backend/
+RUN mkdir -p mangaread-core/src scraper/src backend/src && \
     echo "fn main() {}" > mangaread-core/src/lib.rs && \
     echo "fn main() {}" > scraper/src/lib.rs && \
-    echo "fn main() {}" > website/src/main.rs && \
+    echo "fn main() {}" > backend/src/main.rs && \
     cargo fetch --locked && \
-    rm -rf mangaread-core/src scraper/src website/src
+    rm -rf mangaread-core/src scraper/src backend/src
 
 # ── Stage 2: Builder ──
 FROM rust:1-slim-bookworm AS builder
@@ -27,10 +27,10 @@ COPY --from=fetch /usr/local/cargo/registry /usr/local/cargo/registry
 COPY Cargo.toml Cargo.lock ./
 COPY mangaread-core/ mangaread-core/
 COPY scraper/ scraper/
-COPY website/ website/
+COPY backend/ backend/
 RUN --mount=type=cache,target=/app/target,sharing=locked \
-    cargo build --locked --release -p website && \
-    cp /app/target/release/website /app/mangaread-server && \
+    cargo build --locked --release -p backend && \
+    cp /app/target/release/backend /app/mangaread-server && \
     strip /app/mangaread-server || true
 
 # ── Stage 3: Runtime ──

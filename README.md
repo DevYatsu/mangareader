@@ -75,7 +75,7 @@ Branding and email are set in `/admin` and take effect without a restart. Enviro
 Prerequisites: Rust 1.88+, Node.js 20+ (or Bun), and `chromedriver` on `PATH`.
 
 ```bash
-cargo run -p website                          # JSON API on http://localhost:3000; prints a setup token on a fresh DB
+cargo run -p backend                          # JSON API on http://localhost:3000; prints a setup token on a fresh DB
 cd frontend && npm install && npm run dev     # Astro frontend on http://localhost:4321
 cargo test --workspace
 docker compose -f compose.build.yaml up --build   # build both images from source
@@ -87,10 +87,10 @@ Three Rust crates and an Astro frontend:
 |-----------|-------------|
 | `mangaread-core` | Domain types, SQLite repository (`db.rs`), series merging, title normalization |
 | `scraper` | `SiteAdapter` trait, per-site adapters, and a debugging CLI |
-| `website` | Axum server: pure JSON API (`/api/v1/*`), auth/OAuth, image proxy/cache, background sync |
-| `frontend/` | Astro 5 + Tailwind v4 SSR frontend (`@astrojs/node`), talks to `website` over `API_URL` |
+| `backend/` | Axum server: pure JSON API (`/api/v1/*`), auth/OAuth, image proxy/cache, background sync |
+| `frontend/` | Astro 5 + Tailwind v4 SSR frontend (`@astrojs/node`), talks to `backend` over `API_URL` |
 
-Route tests drive the real router in-process over an in-memory database (`website/src/test_support.rs`). Outbound mail goes through the `Mailer` trait, which tests replace with an in-memory recorder.
+Route tests drive the real router in-process over an in-memory database (`backend/src/test_support.rs`). Outbound mail goes through the `Mailer` trait, which tests replace with an in-memory recorder.
 
 ### Sources
 
@@ -99,7 +99,7 @@ Route tests drive the real router in-process over an in-memory database (`websit
 | `DemonicscansAdapter` | demonicscans.org |
 | `ManhuaplusAdapter` | manhuaplus.top |
 
-To add one, implement `SiteAdapter` in `scraper/src/adapters/` and register it in `website/src/scraper_helper.rs` and `scraper/src/main.rs`.
+To add one, implement `SiteAdapter` in `scraper/src/adapters/` and register it in `backend/src/scraper_helper.rs` and `scraper/src/main.rs`.
 
 ### Scraper CLI
 

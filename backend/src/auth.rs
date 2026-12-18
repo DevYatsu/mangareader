@@ -1,4 +1,4 @@
-// website/src/auth.rs
+// backend/src/auth.rs
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
     http::{HeaderMap, StatusCode, header::COOKIE, request::Parts},
