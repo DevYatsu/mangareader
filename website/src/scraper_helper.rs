@@ -120,21 +120,104 @@ pub(crate) fn build_chrome_caps() -> thirtyfour::ChromeCapabilities {
     caps
 }
 
+/// Serializes the one-time chromedriver binary resolution so concurrent
+/// workers don't race network lookups to googlechromelabs.github.io.
+static DRIVER_RESOLVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Cached path to the resolved chromedriver binary. Once set, all subsequent
+/// `create_webdriver` calls use `driver_binary` to skip all network lookups.
+static RESOLVED_DRIVER_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 pub(crate) async fn create_webdriver(
     caps: thirtyfour::ChromeCapabilities,
 ) -> thirtyfour::error::WebDriverResult<thirtyfour::WebDriver> {
     // When CHROMEDRIVER_PATH is explicitly set (e.g. Docker), honor it offline.
-    // Otherwise let thirtyfour's WebDriverManager auto-match the installed Chrome
-    // version so Chrome auto-updates never break scraping.
-    let mut builder = thirtyfour::manager::WebDriverManager::builder();
     if let Ok(path) = std::env::var("CHROMEDRIVER_PATH") {
         if !path.trim().is_empty() {
-            builder = builder
+            return thirtyfour::manager::WebDriverManager::builder()
                 .driver_binary(BrowserKind::Chrome, path)
-                .offline();
+                .offline()
+                .build()
+                .launch(caps)
+                .await;
         }
     }
-    builder.build().launch(caps).await
+
+    // Fast path: reuse the already-resolved binary path, skipping all
+    // network lookups to googlechromelabs.github.io.
+    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
+        return thirtyfour::manager::WebDriverManager::builder()
+            .driver_binary(BrowserKind::Chrome, path.clone())
+            .build()
+            .launch(caps)
+            .await;
+    }
+
+    // First resolution: serialize so only one worker hits the network.
+    let _guard = DRIVER_RESOLVE_LOCK.lock().await;
+
+    // Double-check after acquiring the lock — another worker may have resolved.
+    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
+        return thirtyfour::manager::WebDriverManager::builder()
+            .driver_binary(BrowserKind::Chrome, path.clone())
+            .build()
+            .launch(caps)
+            .await;
+    }
+
+    // Launch once to resolve + download the driver, capturing the binary path
+    // from status events. Retry up to 2 times on transient HTTP errors.
+    let mut last_err = None;
+    for attempt in 0..3u32 {
+        let captured: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let captured_clone = captured.clone();
+
+        let manager = thirtyfour::manager::WebDriverManager::builder()
+            .on_status(move |status| {
+                use thirtyfour::manager::Status;
+                let path = match status {
+                    Status::DriverCacheHit { path, .. }
+                    | Status::DriverArchiveExtracted { path, .. } => Some(path.clone()),
+                    _ => None,
+                };
+                if let Some(p) = path {
+                    *captured_clone.lock().unwrap() = Some(p);
+                }
+            })
+            .build();
+
+        match manager.launch(caps.clone()).await {
+            Ok(driver) => {
+                if let Some(path) = captured.lock().unwrap().take() {
+                    let _ = RESOLVED_DRIVER_PATH.set(path);
+                }
+                return Ok(driver);
+            }
+            Err(e) => {
+                let msg = e.to_string().to_lowercase();
+                let transient = msg.contains("error sending request")
+                    || msg.contains("googlechromelabs")
+                    || msg.contains("timeout")
+                    || msg.contains("connection")
+                    || msg.contains("reqwest");
+                if transient && attempt < 2 {
+                    let backoff = Duration::from_secs(1 << attempt);
+                    tracing::warn!(
+                        "WebDriver launch attempt {} failed (transient), retrying in {:?}: {}",
+                        attempt + 1,
+                        backoff,
+                        e
+                    );
+                    tokio::time::sleep(backoff).await;
+                    last_err = Some(e);
+                    continue;
+                }
+                return Err(e);
+            }
+        }
+    }
+    Err(last_err.expect("loop always returns or sets last_err"))
 }
 
 // ── DB connection ──
@@ -288,7 +371,7 @@ async fn run_job_with_driver(
         .unwrap_or(false);
 
     match &outcome {
-        Ok(n) => tracing::info!("{job:?} on {source}: ok ({n} items)"),
+        Ok(n) => tracing::debug!("{job:?} on {source}: ok ({n} items)"),
         Err(e) => {
             if shutting_down && conn_error {
                 tracing::debug!("{job:?} on {source}: stopping worker on shutdown: {e}");

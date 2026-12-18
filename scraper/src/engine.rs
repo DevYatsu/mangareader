@@ -146,7 +146,7 @@ impl ScraperEngine {
             .find(|a| a.source_name() == manga.source)
             .ok_or_else(|| anyhow::anyhow!("no adapter for source {}", manga.source))?;
 
-        tracing::info!("syncing manga: {} ({})", manga.title, manga.detail_url);
+        tracing::debug!("syncing manga: {} ({})", manga.title, manga.detail_url);
 
         let info = adapter.fetch_manga(driver, &manga.detail_url).await?;
 
@@ -197,7 +197,7 @@ impl ScraperEngine {
             }
         }
 
-        tracing::info!("synced {chapter_count} chapters for manga {manga_id}");
+        tracing::debug!("synced {chapter_count} chapters for manga {manga_id}");
         Ok(chapter_count)
     }
 
@@ -226,7 +226,7 @@ impl ScraperEngine {
             .find(|a| a.source_name() == manga.source)
             .ok_or_else(|| anyhow::anyhow!("no adapter for source {}", manga.source))?;
 
-        tracing::info!(
+        tracing::debug!(
             "syncing chapter: {} ch.{} ({})",
             manga.title,
             chapter.number,
@@ -234,7 +234,7 @@ impl ScraperEngine {
         );
 
         let page_urls = adapter.fetch_pages(driver, &chapter.url).await?;
-        tracing::info!(
+        tracing::debug!(
             "fetched {} page URLs for chapter {}",
             page_urls.len(),
             chapter_id
@@ -262,7 +262,7 @@ impl ScraperEngine {
             }
         }
 
-        tracing::info!(
+        tracing::debug!(
             "synced {} pages for chapter {}",
             page_urls.len(),
             chapter_id

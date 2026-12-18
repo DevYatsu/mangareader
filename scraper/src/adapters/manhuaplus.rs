@@ -58,7 +58,7 @@ impl SiteAdapter for ManhuaplusAdapter {
 
         for page in 1..=max_pages {
             let url = format!("https://manhuaplus.top/all-manga/{page}");
-            tracing::info!("navigating to listing page {page}/{max_pages}: {url}");
+            tracing::debug!("navigating to listing page {page}/{max_pages}: {url}");
             if let Err(e) = driver.goto(&url).await {
                 if page == 1 {
                     return Err(e.into());
@@ -138,12 +138,12 @@ impl SiteAdapter for ManhuaplusAdapter {
     }
 
     async fn fetch_manga(&self, driver: &WebDriver, detail_url: &str) -> anyhow::Result<MangaInfo> {
-        tracing::info!("navigating to manga detail page: {detail_url}");
+        tracing::debug!("navigating to manga detail page: {detail_url}");
         driver.goto(detail_url).await?;
         helpers::wait_for_page(driver, "manhuaplus").await;
 
         let page_source = driver.source().await?;
-        tracing::info!(
+        tracing::debug!(
             "page source fetched ({} bytes), parsing HTML...",
             page_source.len()
         );
@@ -214,7 +214,7 @@ impl SiteAdapter for ManhuaplusAdapter {
             })
             .collect();
 
-        tracing::info!(
+        tracing::debug!(
             "parsed manga: title=\"{}\" author={} description={} cover={} chapters={}",
             title,
             author.as_deref().unwrap_or("none"),
@@ -301,7 +301,7 @@ impl SiteAdapter for ManhuaplusAdapter {
             }
         }
 
-        tracing::info!(
+        tracing::debug!(
             "page extraction complete: {} pages found{}",
             pages.len(),
             if pages.is_empty() {

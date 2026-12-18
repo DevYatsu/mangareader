@@ -278,7 +278,11 @@ pub fn app(state: Arc<AppState>) -> Router {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                EnvFilter::new(
+                    "info,thirtyfour=warn,hyper=warn,h2=warn,reqwest=warn,tower_http=warn,scraper=warn",
+                )
+            }),
         )
         .init();
 

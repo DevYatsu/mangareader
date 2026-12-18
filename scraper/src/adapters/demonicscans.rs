@@ -141,7 +141,7 @@ impl SiteAdapter for DemonicscansAdapter {
         helpers::wait_for_page(driver, &format!("demonicscans detail")).await;
 
         let page_source = driver.source().await?;
-        tracing::info!(
+        tracing::debug!(
             "page source fetched ({} bytes), parsing HTML...",
             page_source.len()
         );
@@ -194,7 +194,7 @@ impl SiteAdapter for DemonicscansAdapter {
             })
             .collect();
 
-        tracing::info!(
+        tracing::debug!(
             "parsed manga: title=\"{title}\" author={} description={} cover={} chapters={}",
             author.as_deref().unwrap_or("none"),
             if description.is_some() {
@@ -274,7 +274,7 @@ impl SiteAdapter for DemonicscansAdapter {
             }
         }
 
-        tracing::info!(
+        tracing::debug!(
             "page extraction complete: {} pages found{}",
             pages.len(),
             if pages.is_empty() {
