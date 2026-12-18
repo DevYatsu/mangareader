@@ -115,16 +115,37 @@ export interface ResolvedTheme {
 }
 
 /**
- * Pick high-contrast foreground text (#09090b or #ffffff) for any hex accent.
+ * WCAG 2.x relative luminance for a #rrggbb color.
+ */
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const channel = (start: number) => {
+    const c = parseInt(clean.slice(start, start + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+}
+
+/**
+ * WCAG 2.x contrast ratio (1:1 – 21:1) between two relative luminances.
+ */
+function contrastRatio(l1: number, l2: number): number {
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Pick the foreground (#ffffff or #09090b) with the higher true WCAG
+ * contrast ratio against any hex accent, so accent buttons pass WCAG AA.
  */
 export function contrastForeground(hex: string): string {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return '#ffffff';
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum > 0.58 ? '#09090b' : '#ffffff';
+  const accentLum = relativeLuminance(hex);
+  const whiteContrast = contrastRatio(accentLum, 1);
+  const darkContrast = contrastRatio(accentLum, relativeLuminance('#09090b'));
+  return whiteContrast >= darkContrast ? '#ffffff' : '#09090b';
 }
 
 /**

@@ -15,6 +15,7 @@ const initial = (title || '?').trim().charAt(0).toUpperCase();
 
 <a
   href={href}
+  aria-label={title}
   class="group block focus:outline-none"
 >
   <div class="hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] group-hover:ring-accent-border group-focus-visible:ring-2 group-focus-visible:ring-accent">
@@ -22,9 +23,11 @@ const initial = (title || '?').trim().charAt(0).toUpperCase();
       <img
         src={coverUrl}
         alt={title}
-        width="300"
-        height="450"
+        width="240"
+        height="360"
+        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 25vw, 220px"
         loading={eager ? 'eager' : 'lazy'}
+        fetchpriority={eager ? 'high' : undefined}
         decoding="async"
         class="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-[1.06]"
       />

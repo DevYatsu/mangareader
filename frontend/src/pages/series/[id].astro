@@ -86,9 +86,9 @@ if (series && series.chapter_count > 40) {
           <!-- Breadcrumb -->
           <nav class="mb-6 flex items-center gap-2 text-xs font-medium text-zinc-400" aria-label="Breadcrumb">
             <a href="/" class="transition hover:text-white">{t.footer.home}</a>
-            <span class="text-zinc-600">/</span>
+            <span class="text-zinc-400">/</span>
             <a href="/series" class="transition hover:text-white">{t.nav.browse}</a>
-            <span class="text-zinc-600">/</span>
+            <span class="text-zinc-400">/</span>
             <span class="truncate text-zinc-200">{series.title}</span>
           </nav>
 
@@ -168,7 +168,7 @@ if (series && series.chapter_count > 40) {
                 data-total-chapters={series.chapter_count}
               >
                 <div class="flex items-center justify-between gap-3 text-xs">
-                  <span class="font-medium text-zinc-500">Progress</span>
+                  <span class="font-medium text-zinc-400">Progress</span>
                   <span id="reading-progress-label" class="font-display font-semibold text-zinc-200 tabular-nums" aria-live="polite">
                     0 / {series.chapter_count} read
                   </span>
@@ -336,11 +336,11 @@ if (series && series.chapter_count > 40) {
                     pattern="[0-9]*"
                     placeholder={t.series.jumpToChapter}
                     aria-label={t.series.jumpToChapter}
-                    class="w-40 rounded-xl border border-white/10 bg-surface px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    class="w-40 rounded-xl border border-white/10 bg-surface px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
                   />
                   <div
                     id="chapter-jump-hint"
-                    class="pointer-events-none absolute -bottom-5 left-0 hidden text-[10px] text-zinc-500"
+                    class="pointer-events-none absolute -bottom-5 left-0 hidden text-[10px] text-zinc-400"
                   >
                     Press Enter to jump
                   </div>
@@ -392,10 +392,10 @@ if (series && series.chapter_count > 40) {
         {!series.fresh && series.chapters.length === 0 ? (
           <div class="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-surface py-14 text-center">
             <MangaPageFlipLoader label={t.series.fetchingChapters} />
-            <p class="text-xs text-zinc-500">{t.series.autoRefreshHint}</p>
+            <p class="text-xs text-zinc-400">{t.series.autoRefreshHint}</p>
           </div>
         ) : series.chapters.length === 0 ? (
-          <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 py-14 text-center text-sm text-zinc-500">
+          <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 py-14 text-center text-sm text-zinc-400">
             <MangaEmptyArt variant="chapter" />
             <p>{t.series.noChaptersSoon}</p>
           </div>
@@ -481,7 +481,7 @@ if (series && series.chapter_count > 40) {
                 required
                 maxlength="2000"
                 placeholder="Share your thoughts on this series..."
-                class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
               <div class="flex items-center justify-between">
                 <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
@@ -506,7 +506,7 @@ if (series && series.chapter_count > 40) {
             </p>
           )}
 
-          <p id="series-comments-status" class="text-xs text-zinc-500" />
+          <p id="series-comments-status" class="text-xs text-zinc-400" />
           <ol id="series-comments-list" class="divide-y divide-white/[0.06]" />
           <div id="series-comments-load-more-wrap" class="mt-4 hidden">
             <button
@@ -573,7 +573,7 @@ if (series && series.chapter_count > 40) {
         dot?.classList.remove('bg-accent');
         dot?.classList.add('bg-zinc-600');
         label?.classList.remove('text-white');
-        label?.classList.add('text-zinc-500');
+        label?.classList.add('text-zinc-400');
         finished?.classList.remove('hidden');
       }
     });
@@ -846,9 +846,9 @@ if (series && series.chapter_count > 40) {
       : `<span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-display text-[10px] font-semibold text-zinc-400">Series</span>`;
     const rawDate = c.created_at || '';
     const dateHtml = rawDate
-      ? `<time class="text-zinc-500" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
+      ? `<time class="text-zinc-400" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
       : '';
-    const edited = c.edited ? `<span class="text-[10px] text-zinc-600">(edited)</span>` : '';
+    const edited = c.edited ? `<span class="text-[10px] text-zinc-400">(edited)</span>` : '';
     const hidden = c.hidden ? `<span class="text-[10px] text-amber-500">(hidden)</span>` : '';
     const bodyHtml = c.spoiler
       ? `<div class="relative mt-1.5"><p class="text-sm text-zinc-300 blur-sm select-none transition" data-spoiler-text>${escapeHtml(c.body)}</p><button type="button" data-reveal-spoiler class="mt-1 text-xs font-semibold text-accent hover:text-accent-hover cursor-pointer">Reveal spoiler</button></div>`
@@ -896,7 +896,7 @@ if (series && series.chapter_count > 40) {
       }
       if (commentsStatus) commentsStatus.textContent = '';
       if (!append && items.length === 0) {
-        commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-500">No comments yet. Be the first to discuss!</li>`;
+        commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-400">No comments yet. Be the first to discuss!</li>`;
       } else if (items.length > 0) {
         const html = items.map((c: any) => renderComment(c)).join('');
         if (append) {

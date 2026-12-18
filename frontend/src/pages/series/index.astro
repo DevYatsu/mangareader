@@ -103,7 +103,7 @@ const nextHref = list.next
               autocomplete="off"
               placeholder={t.series.searchPlaceholder}
               aria-label={t.series.searchPlaceholder}
-              class="w-full rounded-lg border border-white/10 bg-surface py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              class="w-full rounded-lg border border-white/10 bg-surface py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
             <span
               id="catalog-search-spinner"
@@ -129,7 +129,7 @@ const nextHref = list.next
 
       <!-- Segmented sort pills -->
       <div class="mt-3 flex items-center gap-2">
-        <span class="text-xs font-medium uppercase tracking-wider text-zinc-500">{t.series.sortBy}</span>
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">{t.series.sortBy}</span>
         <div class="segmented">
           {sortOptions.map((opt) => {
             const active = list.sort === opt.key;
@@ -160,7 +160,7 @@ const nextHref = list.next
         <p class="font-display text-lg font-semibold text-zinc-200">
           {q ? `${t.series.noMatch} "${q}"` : after ? t.series.thatsEverything : t.series.noSeriesYet}
         </p>
-        <p class="mt-1.5 text-sm text-zinc-500">
+        <p class="mt-1.5 text-sm text-zinc-400">
           {q
             ? t.series.noMatchHint
             : t.series.noSeriesHint}
@@ -177,12 +177,13 @@ const nextHref = list.next
     ) : (
       <>
         <div class="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {list.cards.map((s) => (
+          {list.cards.map((s, idx) => (
             <MangaCard
               href={`/series/${s.id}`}
               title={s.title}
               coverUrl={s.cover_url}
               badge={chapterCountLabel(s.chapter_count)}
+              eager={idx < 4}
             />
           ))}
         </div>
@@ -242,7 +243,7 @@ const nextHref = list.next
       ? `<img src="${escapeHtml(s.cover_url)}" alt="${title}" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]" />`
       : `<div class="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-surface-elevated to-obsidian p-4 text-center"><span class="font-display text-3xl font-bold text-zinc-700">${escapeHtml(s.title.slice(0, 2).toUpperCase())}</span></div>`;
     return `
-      <a href="/series/${s.id}" class="group relative flex flex-col focus:outline-none">
+      <a href="/series/${s.id}" aria-label="${title}" class="group relative flex flex-col focus:outline-none">
         <div class="koma-frame hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-surface shadow-lg shadow-black/40 transition-all duration-300 group-hover:border-accent-border group-hover:shadow-2xl group-hover:shadow-black/70">
           ${cover}
           <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-3/5"></div>
@@ -312,7 +313,7 @@ const nextHref = list.next
           container!.innerHTML = `
             <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
               <p class="font-display text-lg font-semibold text-zinc-200">${escapeHtml(noMatch)} "${escapeHtml(q)}"</p>
-              <p class="mt-1.5 text-sm text-zinc-500">${escapeHtml(noMatchHint)}</p>
+              <p class="mt-1.5 text-sm text-zinc-400">${escapeHtml(noMatchHint)}</p>
               <a href="/series?sort=${encodeURIComponent(sort)}" class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12]">${escapeHtml(backToAll)}</a>
             </div>
           `;

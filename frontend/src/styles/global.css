@@ -46,6 +46,7 @@
   --brand-accent-hover: color-mix(in srgb, var(--brand-accent) 84%, white);
   --brand-accent-soft: color-mix(in srgb, var(--brand-accent) 14%, transparent);
   --brand-accent-border: color-mix(in srgb, var(--brand-accent) 35%, transparent);
+  --brand-accent-text: color-mix(in srgb, var(--brand-accent) 55%, #ffffff);
   --brand-surface: color-mix(in srgb, var(--brand-bg) 94%, white);
   --brand-surface-elevated: color-mix(in srgb, var(--brand-bg) 89%, white);
 }
@@ -63,6 +64,7 @@
   --color-accent-hover: var(--brand-accent-hover);
   --color-accent-soft: var(--brand-accent-soft);
   --color-accent-border: var(--brand-accent-border);
+  --color-accent-text: var(--brand-accent-text);
 }
 
 @layer base {

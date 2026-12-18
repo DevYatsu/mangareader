@@ -120,11 +120,11 @@ const navLabel = (key: string) =>
             autocomplete="off"
             placeholder={t.nav.searchPlaceholder}
             aria-label={t.nav.searchAria}
-            class="w-40 lg:w-56 rounded-lg border border-white/[0.08] bg-surface py-1.5 pl-8 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 transition-all focus:w-52 lg:focus:w-64 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            class="w-40 lg:w-56 rounded-lg border border-white/[0.08] bg-surface py-1.5 pl-8 pr-8 text-sm text-zinc-100 placeholder:text-zinc-400 transition-all focus:w-52 lg:focus:w-64 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
           />
           {siteConfig.features.searchShortcut && (
             <kbd
-              class="pointer-events-none absolute right-2 hidden lg:inline-flex h-4.5 items-center rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-[10px] font-medium text-zinc-500"
+              class="pointer-events-none absolute right-2 hidden lg:inline-flex h-4.5 items-center rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-[10px] font-medium text-zinc-400"
             >
               /
             </kbd>
@@ -203,7 +203,7 @@ const navLabel = (key: string) =>
           name="q"
           placeholder={t.nav.searchPlaceholder}
           aria-label={t.nav.searchAria}
-          class="w-full rounded-xl border border-white/[0.08] bg-surface px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none"
+          class="w-full rounded-xl border border-white/[0.08] bg-surface px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none"
         />
       </form>
     )}
@@ -340,11 +340,11 @@ const navLabel = (key: string) =>
                     ${
                       s.cover_url
                         ? `<img src="${esc(s.cover_url)}" alt="" loading="lazy" class="h-11 w-8 shrink-0 rounded object-cover bg-surface" />`
-                        : `<span class="flex h-11 w-8 shrink-0 items-center justify-center rounded bg-surface-elevated text-[10px] font-bold text-zinc-500">${esc(s.title.slice(0, 2).toUpperCase())}</span>`
+                        : `<span class="flex h-11 w-8 shrink-0 items-center justify-center rounded bg-surface-elevated text-[10px] font-bold text-zinc-400">${esc(s.title.slice(0, 2).toUpperCase())}</span>`
                     }
                     <div class="min-w-0 flex-1">
                       <p class="truncate text-sm font-medium text-zinc-100">${esc(s.title)}</p>
-                      <p class="text-[11px] text-zinc-500 tabular-nums">${s.chapter_count} ${s.chapter_count === 1 ? 'Ch.' : 'Chs.'}</p>
+                      <p class="text-[11px] text-zinc-400 tabular-nums">${s.chapter_count} ${s.chapter_count === 1 ? 'Ch.' : 'Chs.'}</p>
                     </div>
                   </a>
                 `,

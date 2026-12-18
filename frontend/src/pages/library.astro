@@ -69,7 +69,7 @@ const shelfLabel = (key: string, fallback: string) =>
           <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
             <MangaEmptyArt variant="shelf" />
             <p class="font-display text-lg font-semibold text-zinc-200">{t.library.emptyTitle}</p>
-            <p class="mt-1 text-sm text-zinc-500">
+            <p class="mt-1 text-sm text-zinc-400">
               {t.library.emptyDesc}
             </p>
             <a
@@ -80,7 +80,7 @@ const shelfLabel = (key: string, fallback: string) =>
             </a>
           </div>
         ) : lib.cards.length === 0 ? (
-          <div class="rounded-2xl border border-dashed border-white/10 bg-surface/50 py-16 text-center text-sm text-zinc-500">
+          <div class="rounded-2xl border border-dashed border-white/10 bg-surface/50 py-16 text-center text-sm text-zinc-400">
             {t.library.shelfEmpty}
           </div>
         ) : (
@@ -161,7 +161,7 @@ const shelfLabel = (key: string, fallback: string) =>
                 ? `<img src="${s.cover_url}" alt="" loading="lazy" class="h-full w-full object-cover transition duration-500 group-hover:scale-105" />`
                 : `<div class="flex h-full w-full items-center justify-center bg-zinc-900 font-display text-5xl font-bold text-zinc-700">${(s.title || '?').charAt(0).toUpperCase()}</div>`;
               return `
-                <a href="/series/${s.id}" class="group block">
+                <a href="/series/${s.id}" aria-label="${s.title}" class="group block">
                   <div class="koma-sheen relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] transition duration-300 group-hover:-translate-y-1 group-hover:ring-accent-border">
                     ${cover}
                     <div class="absolute inset-x-0 bottom-0 z-10 border-t border-white/10 bg-obsidian/65 px-3 py-2.5 backdrop-blur-md group-hover:bg-obsidian/80">
