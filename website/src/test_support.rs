@@ -17,10 +17,6 @@ pub struct TestApp {
     pub state: Arc<AppState>,
     /// The setup token armed at boot, exactly as `main` would.
     pub setup_token: Option<String>,
-    /// Every email the app "sent".
-    pub mailer: Arc<crate::email::MemoryMailer>,
-    /// Every background job the app asked to start (none actually run).
-    pub jobs: Arc<std::sync::Mutex<Vec<crate::scraper_helper::Job>>>,
 }
 
 /// A fresh app over an empty, initialized in-memory database, booted like
@@ -51,8 +47,6 @@ pub async fn test_app() -> TestApp {
         router: crate::app(state.clone()),
         state,
         setup_token: Some(setup_token),
-        mailer,
-        jobs,
     }
 }
 
@@ -89,22 +83,13 @@ pub async fn app_with_admin() -> (TestApp, String) {
     (app, cookie)
 }
 
-/// A captured response: status, `Location` and `Set-Cookie` headers, body text.
+/// A captured response: status and body text.
 pub struct Res {
     pub status: StatusCode,
-    pub location: Option<String>,
-    /// `name=value` of the session cookie when the response sets one.
-    pub session: Option<String>,
     pub body: String,
 }
 
 impl TestApp {
-    /// Store a site setting as the admin would.
-    pub async fn set(&self, key: &str, value: &str) {
-        let db = self.state.db.lock().await;
-        mangaread_core::db::set_setting(&db, key, value, 1).unwrap();
-    }
-
     /// Register a member directly in the DB and return a session cookie.
     pub async fn member(&self, email: &str) -> (i64, String) {
         let db = self.state.db.lock().await;
@@ -126,22 +111,9 @@ impl TestApp {
     async fn send(&self, req: Request<Body>) -> Res {
         let res = self.router.clone().oneshot(req).await.expect("infallible");
         let status = res.status();
-        let location = res
-            .headers()
-            .get(header::LOCATION)
-            .map(|v| v.to_str().unwrap().to_string());
-        let session = res
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find(|c| c.starts_with(crate::auth::SESSION_COOKIE) && !c.contains("Max-Age=0"))
-            .map(|c| c.split(';').next().unwrap().to_string());
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         Res {
             status,
-            location,
-            session,
             body: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
@@ -153,20 +125,6 @@ impl TestApp {
             req = req.header(header::COOKIE, c);
         }
         self.send(req.body(Body::empty()).unwrap()).await
-    }
-
-    /// POST an urlencoded form, optionally with a session cookie.
-    pub async fn post_form(&self, path: &str, form: &[(&str, &str)], cookie: Option<&str>) -> Res {
-        let body = form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(form)
-            .finish();
-        let mut req = Request::post(path)
-            .header(header::ACCEPT, "text/html")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-        if let Some(c) = cookie {
-            req = req.header(header::COOKIE, c);
-        }
-        self.send(req.body(Body::from(body)).unwrap()).await
     }
 
     /// POST a JSON body (as the reader's fetch calls do).

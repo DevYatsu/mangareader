@@ -3,9 +3,7 @@
 //! State lives in process memory: a restart forgets it, which is acceptable
 //! for a single-instance self-hosted app (YAGNI on a shared store).
 
-use axum::{extract::FromRequestParts, http::request::Parts};
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -38,36 +36,6 @@ impl RateLimiter {
         }
         entry.push(now);
         true
-    }
-}
-
-/// The requesting client's IP as a string, for rate-limit keys.
-///
-/// `X-Forwarded-For` is trusted only when `MANGAREAD_TRUST_PROXY=1`;
-/// otherwise any client could forge it to dodge limits.
-pub struct ClientIp(pub String);
-
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        if std::env::var("MANGAREAD_TRUST_PROXY").as_deref() == Ok("1")
-            && let Some(first) = parts
-                .headers
-                .get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-        {
-            return Ok(ClientIp(first.to_string()));
-        }
-        let ip = parts
-            .extensions
-            .get::<axum::extract::ConnectInfo<SocketAddr>>()
-            .map(|c| c.0.ip().to_string())
-            .unwrap_or_else(|| "unknown".to_string());
-        Ok(ClientIp(ip))
     }
 }
 

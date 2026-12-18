@@ -14,6 +14,8 @@ pub const SESSION_COOKIE: &str = "mangaread_session";
 pub const SHORT_SESSION_MAX_AGE: i64 = 24 * 3600; // 24 hours (default)
 pub const REMEMBER_SESSION_MAX_AGE: i64 = 30 * 24 * 3600; // 30 days (remember-me)
 
+const _: () = assert!(REMEMBER_SESSION_MAX_AGE > SHORT_SESSION_MAX_AGE);
+
 pub fn hash_password(pw: &str) -> Result<String, String> {
     bcrypt::hash(pw, bcrypt::DEFAULT_COST).map_err(|e| e.to_string())
 }
@@ -106,10 +108,10 @@ fn unauthenticated(parts: &Parts) -> Response {
 async fn auth_with_db(
     parts: &mut Parts,
     db_mutex: &Mutex<rusqlite::Connection>,
-) -> Result<AuthUser, Response> {
+) -> Result<AuthUser, Box<Response>> {
     let token = token_from_headers(&parts.headers);
     let Some(token) = token else {
-        return Err(unauthenticated(parts));
+        return Err(Box::new(unauthenticated(parts)));
     };
     let now = now_utc_string();
     let user = {
@@ -122,12 +124,14 @@ async fn auth_with_db(
             name: user.name,
             role: user.role,
         }),
-        Err(Error::NotFound(_)) => Err(unauthenticated(parts)),
-        Err(e) => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("session lookup failed: {e}"),
-        )
-            .into_response()),
+        Err(Error::NotFound(_)) => Err(Box::new(unauthenticated(parts))),
+        Err(e) => Err(Box::new(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("session lookup failed: {e}"),
+            )
+                .into_response(),
+        )),
     }
 }
 
@@ -138,7 +142,7 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        auth_with_db(parts, &state.db).await
+        auth_with_db(parts, &state.db).await.map_err(|e| *e)
     }
 }
 
@@ -149,7 +153,7 @@ impl FromRequestParts<Arc<AppState>> for AuthUser {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        auth_with_db(parts, &state.db).await
+        auth_with_db(parts, &state.db).await.map_err(|e| *e)
     }
 }
 
@@ -190,7 +194,6 @@ mod tests {
     fn lifetimes_differ() {
         assert_eq!(lifetime_for_remember(false), SHORT_SESSION_MAX_AGE);
         assert_eq!(lifetime_for_remember(true), REMEMBER_SESSION_MAX_AGE);
-        assert!(REMEMBER_SESSION_MAX_AGE > SHORT_SESSION_MAX_AGE);
         let cookie = set_cookie_value("t", SHORT_SESSION_MAX_AGE);
         assert!(cookie.contains("Max-Age=86400"));
     }

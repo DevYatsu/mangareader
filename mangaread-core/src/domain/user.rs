@@ -14,21 +14,25 @@ pub enum Role {
     Admin,
 }
 
+impl std::str::FromStr for Role {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "admin" => Role::Admin,
+            // `editor` is the pre-2026-10 name of the same rank; init_db rewrites it.
+            "moderator" | "editor" => Role::Moderator,
+            _ => Role::Member,
+        })
+    }
+}
+
 impl Role {
     pub fn as_str(&self) -> &'static str {
         match self {
             Role::Member => "member",
             Role::Moderator => "moderator",
             Role::Admin => "admin",
-        }
-    }
-
-    pub fn from_str(s: &str) -> Role {
-        match s {
-            "admin" => Role::Admin,
-            // `editor` is the pre-2026-10 name of the same rank; init_db rewrites it.
-            "moderator" | "editor" => Role::Moderator,
-            _ => Role::Member,
         }
     }
 

@@ -24,6 +24,9 @@ pub const DEFAULT_CACHE_MAX_MB: u64 = 5120;
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// Redirect hops followed, each re-vetted.
 const MAX_REDIRECTS: usize = 3;
+/// Transient upstream failures are retried twice per hop: 300ms then 800ms.
+const FETCH_RETRY_BACKOFFS: [Duration; 2] =
+    [Duration::from_millis(300), Duration::from_millis(800)];
 /// Concurrent origin fetches, shared across live readers and background pre-warming.
 const MAX_CONCURRENT_FETCHES: usize = 12;
 /// A hit refreshes the LRU timestamp at most this often, to avoid a metadata
@@ -159,14 +162,14 @@ impl ImageProxy {
 
         if let Some(notify) = waiter {
             notify.notified().await;
-            if let Some(bytes) = read_and_touch(path.clone()).await? {
-                if let Some(content_type) = sniff(&bytes) {
-                    return Ok(Image {
-                        bytes,
-                        content_type,
-                        etag,
-                    });
-                }
+            if let Some(bytes) = read_and_touch(path.clone()).await?
+                && let Some(content_type) = sniff(&bytes)
+            {
+                return Ok(Image {
+                    bytes,
+                    content_type,
+                    etag,
+                });
             }
             // Leader failed; fall through and fetch ourselves.
         }
@@ -252,7 +255,11 @@ impl ImageProxy {
         let mut h = Sha256::new();
         h.update(bytes);
         let content_key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        let blob_path = self.dir.join("blobs").join(&content_key[..2]).join(&content_key);
+        let blob_path = self
+            .dir
+            .join("blobs")
+            .join(&content_key[..2])
+            .join(&content_key);
 
         let mut wrote_new_blob = false;
         if !blob_path.exists() {
@@ -303,56 +310,114 @@ impl ImageProxy {
         });
     }
 
-    /// Fetch with manual redirects, vetting and pinning every hop.
+    /// Fetch with manual redirects, vetting and pinning every hop. Transient
+    /// transport errors (stale keep-alive socket, TLS/DNS hiccup, timeout)
+    /// and retryable HTTP statuses are retried per hop with short backoff
+    /// before failing with `ProxyError::Upstream`.
     async fn fetch(&self, url: &str, referer: Option<&str>) -> Result<Vec<u8>, ProxyError> {
+        enum Hop {
+            Redirect(reqwest::Url),
+            Done(Vec<u8>),
+        }
+
         let mut current =
             reqwest::Url::parse(url).map_err(|e| ProxyError::Blocked(e.to_string()))?;
         for _ in 0..=MAX_REDIRECTS {
             let client = self.pinned_client(&current).await?;
-            let mut req = client.get(current.clone()).header(
-                reqwest::header::ACCEPT,
-                "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            );
-            if let Some(r) = referer {
-                req = req.header(reqwest::header::REFERER, r);
-            }
-            let mut res = req
-                .send()
-                .await
-                .map_err(|e| ProxyError::Upstream(e.to_string()))?;
-            let status = res.status();
-            if status.is_redirection() {
-                let location = res
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| ProxyError::Upstream(format!("{status} without Location")))?;
-                current = current
-                    .join(location)
-                    .map_err(|e| ProxyError::Blocked(e.to_string()))?;
-                continue;
-            }
-            if !status.is_success() {
-                return Err(ProxyError::Upstream(status.to_string()));
-            }
-            if res
-                .content_length()
-                .is_some_and(|n| n as usize > MAX_IMAGE_BYTES)
-            {
-                return Err(ProxyError::TooLarge);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = res
-                .chunk()
-                .await
-                .map_err(|e| ProxyError::Upstream(e.to_string()))?
-            {
-                if body.len() + chunk.len() > MAX_IMAGE_BYTES {
+            let mut attempt = 0usize;
+            let hop = loop {
+                let mut req = client.get(current.clone()).header(
+                    reqwest::header::ACCEPT,
+                    "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                );
+                if let Some(r) = referer {
+                    req = req.header(reqwest::header::REFERER, r);
+                }
+                let mut res = match req.send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if is_transient_transport(&e) && attempt < FETCH_RETRY_BACKOFFS.len() {
+                            tracing::debug!(
+                                "image fetch {current}: transient error ({e}), retry {}/{}",
+                                attempt + 1,
+                                FETCH_RETRY_BACKOFFS.len()
+                            );
+                            tokio::time::sleep(FETCH_RETRY_BACKOFFS[attempt]).await;
+                            attempt += 1;
+                            continue;
+                        }
+                        return Err(ProxyError::Upstream(e.to_string()));
+                    }
+                };
+                let status = res.status();
+                if status.is_redirection() {
+                    let location = res
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .ok_or_else(|| {
+                            ProxyError::Upstream(format!("{status} without Location"))
+                        })?;
+                    let next = current
+                        .join(location)
+                        .map_err(|e| ProxyError::Blocked(e.to_string()))?;
+                    break Hop::Redirect(next);
+                }
+                if !status.is_success() {
+                    if is_retryable_status(status) && attempt < FETCH_RETRY_BACKOFFS.len() {
+                        tracing::debug!(
+                            "image fetch {current}: upstream {status}, retry {}/{}",
+                            attempt + 1,
+                            FETCH_RETRY_BACKOFFS.len()
+                        );
+                        tokio::time::sleep(FETCH_RETRY_BACKOFFS[attempt]).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(ProxyError::Upstream(status.to_string()));
+                }
+                if res
+                    .content_length()
+                    .is_some_and(|n| n as usize > MAX_IMAGE_BYTES)
+                {
                     return Err(ProxyError::TooLarge);
                 }
-                body.extend_from_slice(&chunk);
+                let mut body = Vec::new();
+                let mut body_error = None;
+                loop {
+                    match res.chunk().await {
+                        Ok(Some(chunk)) => {
+                            if body.len() + chunk.len() > MAX_IMAGE_BYTES {
+                                return Err(ProxyError::TooLarge);
+                            }
+                            body.extend_from_slice(&chunk);
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            body_error = Some(e);
+                            break;
+                        }
+                    }
+                }
+                if let Some(e) = body_error {
+                    if is_transient_transport(&e) && attempt < FETCH_RETRY_BACKOFFS.len() {
+                        tracing::debug!(
+                            "image fetch {current}: transient body error ({e}), retry {}/{}",
+                            attempt + 1,
+                            FETCH_RETRY_BACKOFFS.len()
+                        );
+                        tokio::time::sleep(FETCH_RETRY_BACKOFFS[attempt]).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(ProxyError::Upstream(e.to_string()));
+                }
+                break Hop::Done(body);
+            };
+            match hop {
+                Hop::Redirect(next) => current = next,
+                Hop::Done(body) => return Ok(body),
             }
-            return Ok(body);
         }
         Err(ProxyError::Upstream("too many redirects".into()))
     }
@@ -367,8 +432,11 @@ impl ImageProxy {
         }
         let builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(25))
+            // Drop stale idle connections so a CDN that closed its side of a
+            // keep-alive socket is not reused for the next request.
+            .pool_idle_timeout(Duration::from_secs(30))
             .user_agent(USER_AGENT)
             // A system proxy would make the vetted address meaningless.
             .no_proxy();
@@ -412,6 +480,19 @@ impl ImageProxy {
             Err(ProxyError::Blocked(format!("non-public address {ip}")))
         }
     }
+}
+
+/// Whether a reqwest error is a transient transport failure worth retrying
+/// (stale keep-alive socket closed by the CDN, TLS/DNS hiccup, timeout)
+/// rather than a definitive failure.
+fn is_transient_transport(e: &reqwest::Error) -> bool {
+    e.is_connect() || e.is_timeout() || e.is_request() || e.is_body()
+}
+
+/// HTTP statuses that often clear on an immediate retry (rate limit, bad
+/// gateway, service unavailable, gateway timeout).
+fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 429 | 502 | 503 | 504)
 }
 
 /// Hex SHA-256 of the origin URL: the cache file name and ETag.

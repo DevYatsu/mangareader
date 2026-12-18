@@ -28,20 +28,22 @@ impl SiteConfig {
 
     pub fn from_settings(map: &std::collections::HashMap<String, String>) -> Self {
         let mut cfg = Self::from_env();
-        if let Some(title) = map.get("site_title") {
-            if !title.trim().is_empty() {
-                cfg.site_title = title.clone();
-            }
+        if let Some(title) = map.get("site_title")
+            && !title.trim().is_empty()
+        {
+            cfg.site_title = title.clone();
         }
-        if let Some(accent) = map.get("site_accent") {
-            if !accent.trim().is_empty() && is_valid_hex(accent) {
-                cfg.accent = normalize_hex(accent);
-            }
+        if let Some(accent) = map.get("site_accent")
+            && !accent.trim().is_empty()
+            && is_valid_hex(accent)
+        {
+            cfg.accent = normalize_hex(accent);
         }
-        if let Some(bg) = map.get("site_bg") {
-            if !bg.trim().is_empty() && is_valid_hex(bg) {
-                cfg.bg_page = normalize_hex(bg);
-            }
+        if let Some(bg) = map.get("site_bg")
+            && !bg.trim().is_empty()
+            && is_valid_hex(bg)
+        {
+            cfg.bg_page = normalize_hex(bg);
         }
         cfg
     }

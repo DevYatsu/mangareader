@@ -51,7 +51,7 @@ impl SiteAdapter for ManhuaplusAdapter {
     async fn discover_manga(&self, driver: &WebDriver) -> anyhow::Result<Vec<MangaListing>> {
         let max_pages = helpers::discovery_pages();
         let link_selector = &*SEL_MANGA_LINK;
-        let img_selector = &*SEL_IMG;
+        let img_selector = &SEL_IMG;
 
         let mut manga = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -72,12 +72,9 @@ impl SiteAdapter for ManhuaplusAdapter {
             let document = Html::parse_document(&page_source);
             let before = manga.len();
 
-            for element in document.select(&link_selector) {
+            for element in document.select(link_selector) {
                 let href = element.value().attr("href").unwrap_or("");
-                let path = href
-                    .strip_prefix("https://manhuaplus.top")
-                    .or_else(|| Some(href))
-                    .unwrap();
+                let path = href.strip_prefix("https://manhuaplus.top").unwrap_or(href);
                 if !path.starts_with("/manga/") || path.matches('/').count() > 2 {
                     continue;
                 }
@@ -104,7 +101,7 @@ impl SiteAdapter for ManhuaplusAdapter {
                     .unwrap_or_else(|| "Unknown".to_string());
 
                 let cover_url = element
-                    .select(&img_selector)
+                    .select(img_selector)
                     .next()
                     .and_then(|img| {
                         img.value()
@@ -151,27 +148,27 @@ impl SiteAdapter for ManhuaplusAdapter {
 
         // Title
         let title = document
-            .select(&*SEL_TITLE)
+            .select(&SEL_TITLE)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
         // Description — try meta description
         let description = document
-            .select(&*SEL_DESC)
+            .select(&SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
             .map(|s| s.to_string());
 
         // Author
         let author = document
-            .select(&*SEL_AUTHOR)
+            .select(&SEL_AUTHOR)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string());
 
         // Cover — try the detail-page img first
         let cover_url = document
-            .select(&*SEL_COVER)
+            .select(&SEL_COVER)
             .next()
             .and_then(|e| {
                 if e.value().name() == "meta" {
@@ -190,7 +187,7 @@ impl SiteAdapter for ManhuaplusAdapter {
 
         // Chapter list
         let chapters: Vec<ChapterListing> = document
-            .select(&*SEL_CHAPTER)
+            .select(&SEL_CHAPTER)
             .filter_map(|e| {
                 let href = e.value().attr("href")?;
                 let text = e.text().collect::<String>().trim().to_string();
@@ -244,6 +241,34 @@ impl SiteAdapter for ManhuaplusAdapter {
         driver: &WebDriver,
         chapter_url: &str,
     ) -> anyhow::Result<Vec<String>> {
+        // Fast path: direct HTTP fetch, no WebDriver/Chrome needed
+        if let Some(html) = helpers::fetch_html_fast(chapter_url).await {
+            let document = Html::parse_document(&html);
+            let mut pages: Vec<String> = Vec::new();
+            for img in document.select(&SEL_PAGE_IMG) {
+                let src = img
+                    .value()
+                    .attr("data-original")
+                    .or_else(|| img.value().attr("data-src"))
+                    .or_else(|| img.value().attr("src"))
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty() && !u.starts_with("data:"));
+                if let Some(url) = src {
+                    let full_url = if url.starts_with("http") {
+                        url.to_string()
+                    } else {
+                        helpers::make_absolute(self.base_url(), url)
+                    };
+                    pages.push(full_url);
+                }
+            }
+            if !pages.is_empty() {
+                tracing::debug!("fast HTTP extraction: {} pages found", pages.len());
+                return Ok(pages);
+            }
+        }
+
+        // Fallback: WebDriver path
         driver.goto(chapter_url).await?;
         helpers::wait_for_page(driver, "manhuaplus chapter").await;
 
@@ -262,28 +287,28 @@ impl SiteAdapter for ManhuaplusAdapter {
                 })
                 .filter(Boolean);
         "#;
-        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await {
-            if !raw_urls.is_empty() {
-                let pages: Vec<String> = raw_urls
-                    .into_iter()
-                    .map(|url| {
-                        if url.starts_with("http") {
-                            url
-                        } else {
-                            helpers::make_absolute(self.base_url(), &url)
-                        }
-                    })
-                    .collect();
-                tracing::debug!("fast DOM extraction: {} pages found", pages.len());
-                return Ok(pages);
-            }
+        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await
+            && !raw_urls.is_empty()
+        {
+            let pages: Vec<String> = raw_urls
+                .into_iter()
+                .map(|url| {
+                    if url.starts_with("http") {
+                        url
+                    } else {
+                        helpers::make_absolute(self.base_url(), &url)
+                    }
+                })
+                .collect();
+            tracing::debug!("fast DOM extraction: {} pages found", pages.len());
+            return Ok(pages);
         }
 
         let page_source = driver.source().await?;
         let document = Html::parse_document(&page_source);
 
         let mut pages: Vec<String> = Vec::new();
-        for img in document.select(&*SEL_PAGE_IMG) {
+        for img in document.select(&SEL_PAGE_IMG) {
             let src = img
                 .value()
                 .attr("data-original")

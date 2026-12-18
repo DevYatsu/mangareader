@@ -270,3 +270,9 @@ impl ScraperEngine {
         Ok(page_urls.len())
     }
 }
+
+impl Default for ScraperEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}

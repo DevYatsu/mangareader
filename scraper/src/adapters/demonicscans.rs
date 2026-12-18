@@ -17,8 +17,10 @@ static SEL_DESC: LazyLock<Selector> =
 static SEL_AUTHOR: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse(".author, .artist, [class*='author']").unwrap());
 static SEL_COVER: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse("img[class*='cover'], .manga-cover img, img[class*='thumbnail'], #manga-page img")
-        .unwrap()
+    Selector::parse(
+        "img[class*='cover'], .manga-cover img, img[class*='thumbnail'], #manga-page img",
+    )
+    .unwrap()
 });
 static SEL_CHAPTER: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("#chapters-list a, a.chplinks, a[href*='chapter=']").unwrap());
@@ -49,7 +51,7 @@ impl SiteAdapter for DemonicscansAdapter {
     async fn discover_manga(&self, driver: &WebDriver) -> anyhow::Result<Vec<MangaListing>> {
         let max_pages = helpers::discovery_pages();
         let link_selector = &*SEL_MANGA_LINK;
-        let img_selector = &*SEL_IMG;
+        let img_selector = &SEL_IMG;
 
         let mut urls = vec!["https://demonicscans.org/index.php".to_string()];
         for page in 1..=max_pages {
@@ -74,7 +76,7 @@ impl SiteAdapter for DemonicscansAdapter {
             let document = Html::parse_document(&page_source);
             let before = manga.len();
 
-            for element in document.select(&link_selector) {
+            for element in document.select(link_selector) {
                 let href = element.value().attr("href").unwrap_or("");
                 if href.len() < 10 || href == "/" || !href.contains("/manga/") {
                     skipped += 1;
@@ -94,7 +96,7 @@ impl SiteAdapter for DemonicscansAdapter {
                 let title = element.text().collect::<String>().trim().to_string();
                 let title = if title.is_empty() {
                     element
-                        .select(&img_selector)
+                        .select(img_selector)
                         .next()
                         .and_then(|img| img.value().attr("alt"))
                         .unwrap_or("Unknown")
@@ -104,7 +106,7 @@ impl SiteAdapter for DemonicscansAdapter {
                 };
 
                 let cover_url = element
-                    .select(&img_selector)
+                    .select(img_selector)
                     .next()
                     .and_then(|img| img.value().attr("src"))
                     .map(|s| {
@@ -138,7 +140,7 @@ impl SiteAdapter for DemonicscansAdapter {
 
     async fn fetch_manga(&self, driver: &WebDriver, detail_url: &str) -> anyhow::Result<MangaInfo> {
         driver.goto(detail_url).await?;
-        helpers::wait_for_page(driver, &format!("demonicscans detail")).await;
+        helpers::wait_for_page(driver, "demonicscans detail").await;
 
         let page_source = driver.source().await?;
         tracing::debug!(
@@ -149,34 +151,34 @@ impl SiteAdapter for DemonicscansAdapter {
 
         // Extract title from the page
         let title = document
-            .select(&*SEL_TITLE)
+            .select(&SEL_TITLE)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
         // Extract description
         let description = document
-            .select(&*SEL_DESC)
+            .select(&SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
             .map(|s| s.to_string());
 
         // Extract author
         let author = document
-            .select(&*SEL_AUTHOR)
+            .select(&SEL_AUTHOR)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string());
 
         // Extract cover image
         let cover_url = document
-            .select(&*SEL_COVER)
+            .select(&SEL_COVER)
             .next()
             .and_then(|e| e.value().attr("src"))
             .map(|s| helpers::make_absolute(self.base_url(), s));
 
         // Extract chapter links
         let chapters: Vec<ChapterListing> = document
-            .select(&*SEL_CHAPTER)
+            .select(&SEL_CHAPTER)
             .filter_map(|e| {
                 let href = e.value().attr("href")?;
                 let text = e.text().collect::<String>().trim().to_string();
@@ -223,6 +225,36 @@ impl SiteAdapter for DemonicscansAdapter {
         driver: &WebDriver,
         chapter_url: &str,
     ) -> anyhow::Result<Vec<String>> {
+        // Fast path: direct HTTP fetch, no WebDriver/Chrome needed
+        if let Some(html) = helpers::fetch_html_fast(chapter_url).await {
+            let document = Html::parse_document(&html);
+            let mut pages: Vec<String> = Vec::new();
+            for img in document.select(&SEL_PAGE_IMG) {
+                if let Some(src) = img
+                    .value()
+                    .attr("src")
+                    .or_else(|| img.value().attr("data-src"))
+                {
+                    pages.push(helpers::make_absolute(self.base_url(), src));
+                }
+            }
+            if pages.is_empty() {
+                for img in document.select(&SEL_IMG) {
+                    if let Some(src) = img.value().attr("src") {
+                        if src.contains("logo") || src.contains("icon") || src.contains("avatar") {
+                            continue;
+                        }
+                        pages.push(helpers::make_absolute(self.base_url(), src));
+                    }
+                }
+            }
+            if !pages.is_empty() {
+                tracing::debug!("fast HTTP extraction: {} pages found", pages.len());
+                return Ok(pages);
+            }
+        }
+
+        // Fallback: WebDriver path
         driver.goto(chapter_url).await?;
         helpers::wait_for_page(driver, "demonicscans chapter").await;
 
@@ -238,22 +270,22 @@ impl SiteAdapter for DemonicscansAdapter {
             }
             return urls;
         "#;
-        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await {
-            if !raw_urls.is_empty() {
-                let pages: Vec<String> = raw_urls
-                    .into_iter()
-                    .map(|u| helpers::make_absolute(self.base_url(), &u))
-                    .collect();
-                tracing::debug!("fast DOM extraction: {} pages found", pages.len());
-                return Ok(pages);
-            }
+        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await
+            && !raw_urls.is_empty()
+        {
+            let pages: Vec<String> = raw_urls
+                .into_iter()
+                .map(|u| helpers::make_absolute(self.base_url(), &u))
+                .collect();
+            tracing::debug!("fast DOM extraction: {} pages found", pages.len());
+            return Ok(pages);
         }
 
         let page_source = driver.source().await?;
         let document = Html::parse_document(&page_source);
 
         let mut pages: Vec<String> = Vec::new();
-        for img in document.select(&*SEL_PAGE_IMG) {
+        for img in document.select(&SEL_PAGE_IMG) {
             if let Some(src) = img
                 .value()
                 .attr("src")
@@ -264,7 +296,7 @@ impl SiteAdapter for DemonicscansAdapter {
         }
 
         if pages.is_empty() {
-            for img in document.select(&*SEL_IMG) {
+            for img in document.select(&SEL_IMG) {
                 if let Some(src) = img.value().attr("src") {
                     if src.contains("logo") || src.contains("icon") || src.contains("avatar") {
                         continue;

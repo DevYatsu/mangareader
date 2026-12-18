@@ -2,7 +2,6 @@ use clap::{Parser, Subcommand};
 use mangaread_core::db;
 use scraper::engine::ScraperEngine;
 use thirtyfour::prelude::*;
-use tracing_subscriber;
 
 #[derive(Parser)]
 #[command(name = "manga-scraper")]

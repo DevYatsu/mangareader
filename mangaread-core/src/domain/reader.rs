@@ -149,7 +149,7 @@ impl ReaderPrefs {
             self.dim_delay = 0;
         }
         self.dim_opacity = if self.dim_opacity.is_finite() {
-            self.dim_opacity.max(0.2).min(0.8)
+            self.dim_opacity.clamp(0.2, 0.8)
         } else {
             0.5
         };
@@ -227,15 +227,17 @@ mod tests {
 
     #[test]
     fn normalization_clamps_and_rejects_unknown() {
-        let mut p = ReaderPrefs::default();
-        p.layout = "hologram".into(); // unknown -> default
-        p.direction = "diagonal".into(); // unknown -> default
-        p.max_w = 99_999; // clamp to 1400
-        p.gap = 9_999; // clamp to 64
-        p.hide_delay = 99; // clamp to 10
-        p.dim_opacity = 5.0; // clamp to 0.8
-        p.swipe_threshold = 1; // clamp to 40
-        p.click_zones = vec![5, 99]; // clamp to 10..90, >=10 apart
+        let p = ReaderPrefs {
+            layout: "hologram".into(),    // unknown -> default
+            direction: "diagonal".into(), // unknown -> default
+            max_w: 99_999,                // clamp to 1400
+            gap: 9_999,                   // clamp to 64
+            hide_delay: 99,               // clamp to 10
+            dim_opacity: 5.0,             // clamp to 0.8
+            swipe_threshold: 1,           // clamp to 40
+            click_zones: vec![5, 99],     // clamp to 10..90, >=10 apart
+            ..Default::default()
+        };
         let n = p.normalized();
         assert_eq!(n.layout, "strip");
         assert_eq!(n.direction, "ltr");
@@ -274,9 +276,11 @@ mod tests {
 
     #[test]
     fn json_roundtrip_preserves_values() {
-        let mut p = ReaderPrefs::default();
-        p.layout = "double".into();
-        p.max_w = 1100;
+        let p = ReaderPrefs {
+            layout: "double".into(),
+            max_w: 1100,
+            ..Default::default()
+        };
         let s = p.to_json();
         assert_eq!(ReaderPrefs::from_json(&s), p);
     }

@@ -1,5 +1,5 @@
-/// Scraper-side types used by `SiteAdapter` — these model the raw data
-/// extracted from source websites before it's mapped into domain entities.
+//! Scraper-side types used by `SiteAdapter` — these model the raw data
+//! extracted from source websites before it's mapped into domain entities.
 
 /// Lightweight result from discovering manga on a listing page.
 #[derive(Debug, Clone, PartialEq, Eq)]

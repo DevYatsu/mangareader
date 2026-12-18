@@ -172,7 +172,10 @@ pub fn app(state: Arc<AppState>) -> Router {
             "/api/v1/library/{series_id}",
             post(crate::routes::api_v1::set_shelf),
         )
-        .route("/api/v1/auth/login", post(crate::routes::api_v1::auth_login))
+        .route(
+            "/api/v1/auth/login",
+            post(crate::routes::api_v1::auth_login),
+        )
         .route(
             "/api/v1/auth/logout",
             post(crate::routes::api_v1::auth_logout),
@@ -277,13 +280,11 @@ pub fn app(state: Arc<AppState>) -> Router {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                EnvFilter::new(
-                    "info,thirtyfour=warn,hyper=warn,h2=warn,reqwest=warn,tower_http=warn,scraper=warn",
-                )
-            }),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new(
+                "info,thirtyfour=warn,hyper=warn,h2=warn,reqwest=warn,tower_http=warn,scraper=warn",
+            )
+        }))
         .init();
 
     let conn = db::open_db()?;

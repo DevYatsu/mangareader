@@ -4,8 +4,8 @@
 //! work around rusqlite's `!Send` constraint on `&Connection`.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use thirtyfour::CapabilitiesHelper;
 use thirtyfour::ChromiumLikeCapabilities;
@@ -21,8 +21,6 @@ const DEFAULT_CONCURRENT_SYNCS: usize = 5;
 const MAX_JOBS_PER_DRIVER: usize = 40;
 /// Staleness threshold for incremental re-sync (minutes).
 const STALE_MINUTES: i64 = 120;
-/// Default batch size when looping chapters needing pages (no env override).
-const CHAPTER_BATCH_DEFAULT: i64 = 200;
 /// Max concurrent image downloads per chapter during pre-warming.
 const WARM_PER_CHAPTER: usize = 6;
 /// Global cap on concurrent image downloads across all chapters.
@@ -51,9 +49,8 @@ static WARM_SEMAPHORE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
 
 /// Weak reference to the app state, set when the sync loop starts, so
 /// on-demand `spawn_job` tasks can warm images without holding a strong ref.
-static APP_STATE_WEAK: std::sync::LazyLock<
-    std::sync::Mutex<Option<std::sync::Weak<AppState>>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+static APP_STATE_WEAK: std::sync::LazyLock<std::sync::Mutex<Option<std::sync::Weak<AppState>>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
 /// Set when a shutdown signal (Ctrl+C / SIGTERM) is received. Workers stop
 /// pulling new jobs and downgrade connection-error logs to debug.
@@ -97,7 +94,9 @@ pub(crate) fn build_chrome_caps() -> thirtyfour::ChromeCapabilities {
     // third-party ad/tracker scripts (prevents renderer timeout errors).
     let _ = caps.set_page_load_strategy(thirtyfour::PageLoadStrategy::Eager);
     let user_flags = std::env::var("CHROMIUM_FLAGS").unwrap_or_default();
-    let has_headless = user_flags.split_whitespace().any(|f| f.starts_with("--headless"));
+    let has_headless = user_flags
+        .split_whitespace()
+        .any(|f| f.starts_with("--headless"));
 
     // Fast headless defaults: adapters only parse HTML/DOM attributes and never
     // need Chrome to download/decode remote images or extensions.
@@ -128,79 +127,31 @@ static DRIVER_RESOLVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_n
 /// `create_webdriver` calls use `driver_binary` to skip all network lookups.
 static RESOLVED_DRIVER_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-pub(crate) async fn create_webdriver(
-    caps: thirtyfour::ChromeCapabilities,
-) -> thirtyfour::error::WebDriverResult<thirtyfour::WebDriver> {
-    // When CHROMEDRIVER_PATH is explicitly set (e.g. Docker), honor it offline.
-    if let Ok(path) = std::env::var("CHROMEDRIVER_PATH") {
-        if !path.trim().is_empty() {
-            return thirtyfour::manager::WebDriverManager::builder()
-                .driver_binary(BrowserKind::Chrome, path)
-                .offline()
-                .build()
-                .launch(caps)
-                .await;
-        }
-    }
-
-    // Fast path: reuse the already-resolved binary path, skipping all
-    // network lookups to googlechromelabs.github.io.
-    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
-        return thirtyfour::manager::WebDriverManager::builder()
-            .driver_binary(BrowserKind::Chrome, path.clone())
-            .build()
-            .launch(caps)
-            .await;
-    }
-
-    // First resolution: serialize so only one worker hits the network.
-    let _guard = DRIVER_RESOLVE_LOCK.lock().await;
-
-    // Double-check after acquiring the lock — another worker may have resolved.
-    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
-        return thirtyfour::manager::WebDriverManager::builder()
-            .driver_binary(BrowserKind::Chrome, path.clone())
-            .build()
-            .launch(caps)
-            .await;
-    }
-
-    // Launch once to resolve + download the driver, capturing the binary path
-    // from status events. Retry up to 2 times on transient HTTP errors.
+/// Launch a WebDriver session, retrying transient startup failures (driver
+/// not ready in time, connection refused, timeouts) up to 2 times with
+/// 1s/2s backoff.
+async fn launch_with_retry<F, Fut>(
+    mut launch: F,
+) -> thirtyfour::error::WebDriverResult<thirtyfour::WebDriver>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = thirtyfour::error::WebDriverResult<thirtyfour::WebDriver>>,
+{
     let mut last_err = None;
     for attempt in 0..3u32 {
-        let captured: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let captured_clone = captured.clone();
-
-        let manager = thirtyfour::manager::WebDriverManager::builder()
-            .on_status(move |status| {
-                use thirtyfour::manager::Status;
-                let path = match status {
-                    Status::DriverCacheHit { path, .. }
-                    | Status::DriverArchiveExtracted { path, .. } => Some(path.clone()),
-                    _ => None,
-                };
-                if let Some(p) = path {
-                    *captured_clone.lock().unwrap() = Some(p);
-                }
-            })
-            .build();
-
-        match manager.launch(caps.clone()).await {
-            Ok(driver) => {
-                if let Some(path) = captured.lock().unwrap().take() {
-                    let _ = RESOLVED_DRIVER_PATH.set(path);
-                }
-                return Ok(driver);
-            }
+        match launch().await {
+            Ok(driver) => return Ok(driver),
             Err(e) => {
                 let msg = e.to_string().to_lowercase();
-                let transient = msg.contains("error sending request")
-                    || msg.contains("googlechromelabs")
-                    || msg.contains("timeout")
-                    || msg.contains("connection")
-                    || msg.contains("reqwest");
+                let transient = [
+                    "did not become ready",
+                    "timed out",
+                    "timeout",
+                    "connection refused",
+                    "error sending request",
+                ]
+                .iter()
+                .any(|pat| msg.contains(pat));
                 if transient && attempt < 2 {
                     let backoff = Duration::from_secs(1 << attempt);
                     tracing::warn!(
@@ -218,6 +169,96 @@ pub(crate) async fn create_webdriver(
         }
     }
     Err(last_err.expect("loop always returns or sets last_err"))
+}
+
+pub(crate) async fn create_webdriver(
+    caps: thirtyfour::ChromeCapabilities,
+) -> thirtyfour::error::WebDriverResult<thirtyfour::WebDriver> {
+    // When CHROMEDRIVER_PATH is explicitly set (e.g. Docker), honor it offline.
+    if let Ok(path) = std::env::var("CHROMEDRIVER_PATH")
+        && !path.trim().is_empty()
+    {
+        let path = std::path::PathBuf::from(path);
+        return launch_with_retry(|| {
+            let path = path.clone();
+            let caps = caps.clone();
+            async move {
+                let manager = thirtyfour::manager::WebDriverManager::builder()
+                    .driver_binary(BrowserKind::Chrome, path)
+                    .offline()
+                    .build();
+                manager.launch(caps).await
+            }
+        })
+        .await;
+    }
+
+    // Fast path: reuse the already-resolved binary path, skipping all
+    // network lookups to googlechromelabs.github.io.
+    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
+        let path = path.clone();
+        return launch_with_retry(|| {
+            let path = path.clone();
+            let caps = caps.clone();
+            async move {
+                let manager = thirtyfour::manager::WebDriverManager::builder()
+                    .driver_binary(BrowserKind::Chrome, path)
+                    .build();
+                manager.launch(caps).await
+            }
+        })
+        .await;
+    }
+
+    // First resolution: serialize so only one worker hits the network.
+    let _guard = DRIVER_RESOLVE_LOCK.lock().await;
+
+    // Double-check after acquiring the lock — another worker may have resolved.
+    if let Some(path) = RESOLVED_DRIVER_PATH.get() {
+        let path = path.clone();
+        return launch_with_retry(|| {
+            let path = path.clone();
+            let caps = caps.clone();
+            async move {
+                let manager = thirtyfour::manager::WebDriverManager::builder()
+                    .driver_binary(BrowserKind::Chrome, path)
+                    .build();
+                manager.launch(caps).await
+            }
+        })
+        .await;
+    }
+
+    // First resolution: launch once to resolve + download the driver,
+    // capturing the binary path from status events so later workers skip
+    // the network lookup.
+    let captured: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let driver = launch_with_retry(|| {
+        let captured = captured.clone();
+        let caps = caps.clone();
+        async move {
+            let manager = thirtyfour::manager::WebDriverManager::builder()
+                .on_status(move |status| {
+                    use thirtyfour::manager::Status;
+                    let path = match status {
+                        Status::DriverCacheHit { path, .. }
+                        | Status::DriverArchiveExtracted { path, .. } => Some(path.clone()),
+                        _ => None,
+                    };
+                    if let Some(p) = path {
+                        *captured.lock().unwrap() = Some(p);
+                    }
+                })
+                .build();
+            manager.launch(caps).await
+        }
+    })
+    .await?;
+    if let Some(path) = captured.lock().unwrap().take() {
+        let _ = RESOLVED_DRIVER_PATH.set(path);
+    }
+    Ok(driver)
 }
 
 // ── DB connection ──
@@ -567,16 +608,14 @@ const SYNC_HISTORY_DAYS: i64 = 30;
 /// 3. **Sleep** — waits [`SYNC_INTERVAL_SECS`], or until an admin presses
 ///    "Run full sync now" ([`AppState::sync_wake`])
 pub fn start_sync_loop(state: Arc<AppState>) {
-    *APP_STATE_WEAK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&state));
+    *APP_STATE_WEAK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&state));
     spawn_scraper(move || async move {
         // Spawn a lightweight signal handler that flips SHUTTING_DOWN so
         // workers stop pulling new jobs and downgrade connection-error logs.
         tokio::spawn(async {
             #[cfg(unix)]
             {
-                use tokio::signal::unix::{signal, SignalKind};
+                use tokio::signal::unix::{SignalKind, signal};
                 if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
                     tokio::select! {
                         _ = tokio::signal::ctrl_c() => {}
@@ -649,6 +688,7 @@ fn run_job_pool(
                     let engine = build_engine();
                     let mut driver: Option<thirtyfour::WebDriver> = None;
                     let mut jobs_on_driver: usize = 0;
+                    let mut initial_launch = true;
 
                     loop {
                         if SHUTTING_DOWN.load(Ordering::SeqCst) {
@@ -668,6 +708,18 @@ fn run_job_pool(
                         if driver.is_none() || jobs_on_driver >= MAX_JOBS_PER_DRIVER {
                             if let Some(old) = driver.take() {
                                 let _ = old.quit().await;
+                            }
+                            if initial_launch {
+                                initial_launch = false;
+                                // Stagger workers' first launch so concurrent
+                                // ChromeDriver+Chrome processes don't slam
+                                // CPU/disk/ports at the same millisecond.
+                                if worker_idx > 0 {
+                                    tokio::time::sleep(
+                                        Duration::from_millis(worker_idx as u64 * 350),
+                                    )
+                                    .await;
+                                }
                             }
                             match create_webdriver(build_chrome_caps()).await {
                                 Ok(d) => {
@@ -690,34 +742,33 @@ fn run_job_pool(
 
                             // Dead driver (chromedriver crashed, session lost):
                             // recycle the browser and retry the job once.
-                            if let Err(ref msg) = res {
-                                if is_driver_dead_error(msg)
-                                    && !SHUTTING_DOWN.load(Ordering::Relaxed)
-                                {
-                                    tracing::warn!(
-                                        "sync worker {worker_idx}: driver died, recycling: {msg}"
-                                    );
-                                    if let Some(old) = driver.take() {
-                                        let _ = old.quit().await;
+                            if let Err(ref msg) = res
+                                && is_driver_dead_error(msg)
+                                && !SHUTTING_DOWN.load(Ordering::Relaxed)
+                            {
+                                tracing::warn!(
+                                    "sync worker {worker_idx}: driver died, recycling: {msg}"
+                                );
+                                if let Some(old) = driver.take() {
+                                    let _ = old.quit().await;
+                                }
+                                jobs_on_driver = 0;
+                                match create_webdriver(build_chrome_caps()).await {
+                                    Ok(d) => {
+                                        driver = Some(d);
+                                        res = run_job_with_driver(
+                                            &job,
+                                            &engine,
+                                            driver.as_ref().unwrap(),
+                                            &db,
+                                        )
+                                        .await;
+                                        jobs_on_driver += 1;
                                     }
-                                    jobs_on_driver = 0;
-                                    match create_webdriver(build_chrome_caps()).await {
-                                        Ok(d) => {
-                                            driver = Some(d);
-                                            res = run_job_with_driver(
-                                                &job,
-                                                &engine,
-                                                driver.as_ref().unwrap(),
-                                                &db,
-                                            )
-                                            .await;
-                                            jobs_on_driver += 1;
-                                        }
-                                        Err(e) => {
-                                            tracing::error!(
-                                                "sync worker {worker_idx}: WebDriver relaunch failed: {e}"
-                                            );
-                                        }
+                                    Err(e) => {
+                                        tracing::error!(
+                                            "sync worker {worker_idx}: WebDriver relaunch failed: {e}"
+                                        );
                                     }
                                 }
                             }
@@ -823,45 +874,32 @@ async fn run_pass(state: &Arc<AppState>) {
             if n > 0 {
                 tracing::info!("sync loop: scraping {n} chapters needing pages");
                 state.auto_sync.lock().await.total = manga_total + n;
-                let chapter_jobs: Vec<Job> =
-                    chapter_ids.into_iter().map(Job::Chapter).collect();
+                let chapter_jobs: Vec<Job> = chapter_ids.into_iter().map(Job::Chapter).collect();
                 run_job_pool(state, chapter_jobs, concurrency, true, manga_total);
                 chapters_done = n;
             }
         }
         None => {
-            // Loop batches until no unscraped chapters remain.
-            loop {
-                if SHUTTING_DOWN.load(Ordering::SeqCst) {
-                    tracing::info!("sync loop: shutting down during chapter phase");
-                    break;
-                }
-                let chapter_ids = open_db()
-                    .map_err(|e| e.to_string())
-                    .and_then(|db| {
-                        mangaread_core::db::list_chapters_needing_pages(
-                            &db,
-                            CHAPTER_BATCH_DEFAULT,
-                            &disabled,
-                        )
+            // Drain all: one large query so the persistent worker pool reuses
+            // its warm Chrome sessions across every chapter, instead of
+            // tearing down and respawning all browsers per 200-chapter batch.
+            let chapter_ids = open_db()
+                .map_err(|e| e.to_string())
+                .and_then(|db| {
+                    mangaread_core::db::list_chapters_needing_pages(&db, i64::MAX, &disabled)
                         .map_err(|e| e.to_string())
-                    })
-                    .unwrap_or_else(|e| {
-                        tracing::error!("sync loop: could not list chapters needing pages: {e}");
-                        Vec::new()
-                    });
-                if chapter_ids.is_empty() {
-                    break;
-                }
-                let n = chapter_ids.len() as i64;
-                tracing::info!(
-                    "sync loop: scraping batch of {n} chapters ({chapters_done} done so far)"
-                );
-                state.auto_sync.lock().await.total = manga_total + chapters_done + n;
-                let chapter_jobs: Vec<Job> =
-                    chapter_ids.into_iter().map(Job::Chapter).collect();
-                run_job_pool(state, chapter_jobs, concurrency, true, manga_total + chapters_done);
-                chapters_done += n;
+                })
+                .unwrap_or_else(|e| {
+                    tracing::error!("sync loop: could not list chapters needing pages: {e}");
+                    Vec::new()
+                });
+            let n = chapter_ids.len() as i64;
+            if n > 0 {
+                tracing::info!("sync loop: scraping {n} chapters needing pages");
+                state.auto_sync.lock().await.total = manga_total + n;
+                let chapter_jobs: Vec<Job> = chapter_ids.into_iter().map(Job::Chapter).collect();
+                run_job_pool(state, chapter_jobs, concurrency, true, manga_total);
+                chapters_done = n;
             }
         }
     }
@@ -873,9 +911,7 @@ async fn run_pass(state: &Arc<AppState>) {
     let mut p = state.auto_sync.lock().await;
     p.running = false;
     p.last_finished = Some(crate::auth::now_utc_string());
-    tracing::info!(
-        "sync loop: pass complete ({manga_total} manga, {chapters_done} chapters)"
-    );
+    tracing::info!("sync loop: pass complete ({manga_total} manga, {chapters_done} chapters)");
 }
 
 #[cfg(test)]

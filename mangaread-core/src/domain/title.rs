@@ -1,4 +1,4 @@
-/// Utilities for cleaning and normalising manga/series titles across sources.
+//! Utilities for cleaning and normalising manga/series titles across sources.
 
 /// Collapse internal whitespace (newlines → space, multiple → single).
 fn collapse_whitespace(s: &str) -> String {

@@ -63,9 +63,7 @@ pub async fn overview(State(state): State<Arc<AppState>>, user: AuthUser) -> Res
     }
     let (series_count, manga_count, chapter_count, user_count, open_reports, cache_cap_mb) = {
         let db = state.db.lock().await;
-        let count = |sql: &str| -> i64 {
-            db.query_row(sql, [], |r| r.get(0)).unwrap_or(0)
-        };
+        let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
         (
             count("SELECT COUNT(*) FROM series"),
             count("SELECT COUNT(*) FROM manga"),
@@ -196,10 +194,10 @@ pub struct AdminSeriesItemDto {
 /// Resolve the display cover for a series: the admin `cover_override` wins,
 /// otherwise the cover of the source entry with the most chapters.
 fn series_cover_url(db: &rusqlite::Connection, series_id: i64) -> Option<String> {
-    if let Ok(series) = mangaread_core::db::get_series_by_id(db, series_id) {
-        if let Some(url) = series.cover_override {
-            return Some(url);
-        }
+    if let Ok(series) = mangaread_core::db::get_series_by_id(db, series_id)
+        && let Some(url) = series.cover_override
+    {
+        return Some(url);
     }
     db.query_row(
         "SELECT m.cover_url FROM manga m
@@ -287,9 +285,7 @@ pub async fn mutate_series(
                 && !url.starts_with("https://")
                 && !url.starts_with("/img/cover/")
             {
-                return bad_request(
-                    "Cover URL must start with http://, https://, or /img/cover/",
-                );
+                return bad_request("Cover URL must start with http://, https://, or /img/cover/");
             }
             if mangaread_core::db::set_series_cover(&db, id, (!url.is_empty()).then_some(url))
                 .is_err()
@@ -405,13 +401,7 @@ pub async fn upload_series_cover(
         if mangaread_core::db::set_series_cover(&db, id, Some(&url)).is_err() {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-        let _ = mangaread_core::db::insert_mod_log(
-            &db,
-            user.id,
-            "cover_upload",
-            Some(id),
-            &url,
-        );
+        let _ = mangaread_core::db::insert_mod_log(&db, user.id, "cover_upload", Some(id), &url);
     }
 
     Json(serde_json::json!({ "ok": true, "cover_url": url })).into_response()
@@ -759,12 +749,8 @@ pub async fn save_email(
     }
     let db = state.db.lock().await;
     if body.clear_key {
-        let _ = mangaread_core::db::set_setting(
-            &db,
-            crate::email::RESEND_API_KEY_SETTING,
-            "",
-            user.id,
-        );
+        let _ =
+            mangaread_core::db::set_setting(&db, crate::email::RESEND_API_KEY_SETTING, "", user.id);
     } else if !key.is_empty() {
         let _ = mangaread_core::db::set_setting(
             &db,
@@ -879,7 +865,8 @@ pub async fn hide_comment(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let _ = mangaread_core::db::resolve_reports(&db, id, user.id);
-    let _ = mangaread_core::db::insert_mod_log(&db, user.id, "hide_comment", None, &format!("#{id}"));
+    let _ =
+        mangaread_core::db::insert_mod_log(&db, user.id, "hide_comment", None, &format!("#{id}"));
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
@@ -895,12 +882,7 @@ pub async fn dismiss_report(
     if mangaread_core::db::resolve_reports(&db, id, user.id).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let _ = mangaread_core::db::insert_mod_log(
-        &db,
-        user.id,
-        "dismiss_report",
-        None,
-        &format!("#{id}"),
-    );
+    let _ =
+        mangaread_core::db::insert_mod_log(&db, user.id, "dismiss_report", None, &format!("#{id}"));
     Json(serde_json::json!({ "ok": true })).into_response()
 }

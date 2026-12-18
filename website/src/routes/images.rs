@@ -185,7 +185,10 @@ mod tests {
     async fn reader_links_the_proxy_never_the_origin() {
         let (app, _) = app_with_admin().await;
         let (_, mid, cid, pid) = seed(&app).await;
-        let body = app.get(&format!("/api/v1/read/{mid}/{cid}"), None).await.body;
+        let body = app
+            .get(&format!("/api/v1/read/{mid}/{cid}"), None)
+            .await
+            .body;
         assert!(body.contains(&format!("/img/{pid}?v=")), "{body}");
         assert!(!body.contains("cdn.source.example"));
     }

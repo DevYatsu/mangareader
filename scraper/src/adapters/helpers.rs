@@ -1,6 +1,49 @@
 use std::sync::LazyLock;
+use std::time::Duration;
 use thirtyfour::WebDriver;
 use tracing;
+
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .build()
+        .expect("valid HTTP client")
+});
+
+/// Fast direct HTTP fetch of a page's HTML. Returns `Some(html)` on HTTP 200
+/// if the body doesn't look like a Cloudflare challenge. Returns `None` on
+/// any error, non-200 status, or Cloudflare challenge detection so callers
+/// can fall back to WebDriver.
+pub async fn fetch_html_fast(url: &str) -> Option<String> {
+    let response = HTTP_CLIENT
+        .get(url)
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        )
+        .header("Accept-Language", "en-US,en;q=0.5")
+        .send()
+        .await
+        .ok()?;
+
+    if response.status() != reqwest::StatusCode::OK {
+        return None;
+    }
+
+    let body = response.text().await.ok()?;
+
+    // Detect Cloudflare challenge pages
+    let lower = body.to_lowercase();
+    if lower.contains("just a moment")
+        || lower.contains("cf-browser-verification")
+        || lower.contains("challenge-platform")
+    {
+        return None;
+    }
+
+    Some(body)
+}
 
 static RE_CHAPTER_PRIMARY: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
     regex_lite::Regex::new(r"(?i)(?:chapter|ch\.?|capitulo)\s*(\d+(?:\.\d+)?)")
@@ -21,10 +64,10 @@ pub async fn eval_string_list(driver: &WebDriver, script: &str) -> Option<Vec<St
     let arr = val.json().as_array()?;
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
-        if let Some(s) = item.as_str() {
-            if !s.is_empty() {
-                out.push(s.to_string());
-            }
+        if let Some(s) = item.as_str()
+            && !s.is_empty()
+        {
+            out.push(s.to_string());
         }
     }
     Some(out)
@@ -103,12 +146,11 @@ pub fn make_absolute(base_origin: &str, href: &str) -> String {
 /// The extracted number, or [`None`] if no chapter-like pattern is found.
 pub fn extract_chapter_number(s: &str) -> Option<f64> {
     // Primary: match "Chapter 124", "Ch. 124", "Chapter 522.6", "capitulo 124"
-    if let Some(caps) = RE_CHAPTER_PRIMARY.captures(s) {
-        if let Some(m) = caps.get(1) {
-            if let Ok(n) = m.as_str().parse::<f64>() {
-                return Some(n);
-            }
-        }
+    if let Some(caps) = RE_CHAPTER_PRIMARY.captures(s)
+        && let Some(m) = caps.get(1)
+        && let Ok(n) = m.as_str().parse::<f64>()
+    {
+        return Some(n);
     }
     // Fallback: hyphen or underscore before number at end of slug segment
     // e.g. "/chapter-124" → 124, "/chapter-522-6" → 522.6
@@ -120,10 +162,10 @@ pub fn extract_chapter_number(s: &str) -> Option<f64> {
         }
     }
     // Last resort: standalone number at end of URL segment
-    if let Some(caps) = RE_CHAPTER_TAIL.captures(s) {
-        if let Some(m) = caps.get(1) {
-            return m.as_str().parse::<f64>().ok();
-        }
+    if let Some(caps) = RE_CHAPTER_TAIL.captures(s)
+        && let Some(m) = caps.get(1)
+    {
+        return m.as_str().parse::<f64>().ok();
     }
     None
 }

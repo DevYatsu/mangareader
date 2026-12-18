@@ -89,21 +89,21 @@ fn db_error() -> Response {
 }
 
 /// Trimmed body, or the reason it is unacceptable.
-fn clean_body(body: &str) -> Result<String, Response> {
+fn clean_body(body: &str) -> Result<String, Box<Response>> {
     let t = body.trim();
     if t.is_empty() {
-        return Err(err(
+        return Err(Box::new(err(
             StatusCode::BAD_REQUEST,
             "empty",
             "Write something first.",
-        ));
+        )));
     }
     if t.chars().count() > MAX_COMMENT_CHARS {
-        return Err(err(
+        return Err(Box::new(err(
             StatusCode::BAD_REQUEST,
             "too_long",
             "Comments are limited to 2000 characters.",
-        ));
+        )));
     }
     Ok(t.to_string())
 }
@@ -200,14 +200,18 @@ pub async fn create(
 ) -> Response {
     let body = match clean_body(&form.body) {
         Ok(b) => b,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let viewer = Viewer::from(Some(&user));
     let db = state.db.lock().await;
     if !series_visible(&db, form.series_id, &viewer)
         || (form.chapter_number != 0.0
             && !matches!(
-                mangaread_core::db::find_chapter_in_series(&db, form.series_id, form.chapter_number),
+                mangaread_core::db::find_chapter_in_series(
+                    &db,
+                    form.series_id,
+                    form.chapter_number
+                ),
                 Ok(Some(_))
             ))
     {
@@ -290,7 +294,7 @@ pub async fn edit(
 ) -> Response {
     let body = match clean_body(&form.body) {
         Ok(b) => b,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let db = state.db.lock().await;
     match mangaread_core::db::edit_comment(&db, id, user.id, &body) {

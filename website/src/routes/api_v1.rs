@@ -253,10 +253,7 @@ fn map_recent(r: mangaread_core::domain::RecentChapter) -> RecentChapterDto {
 }
 
 /// `GET /api/v1/meta`
-pub async fn meta(
-    State(state): State<Arc<AppState>>,
-    user: Option<AuthUser>,
-) -> Response {
+pub async fn meta(State(state): State<Arc<AppState>>, user: Option<AuthUser>) -> Response {
     let db = state.db.lock().await;
     let cfg = crate::config::site_config(&db);
     let tagline = mangaread_core::db::get_setting(&db, "site_tagline")
@@ -389,7 +386,10 @@ pub async fn series_list(
     };
 
     (
-        [(header::CACHE_CONTROL, "public, max-age=15, stale-while-revalidate=60")],
+        [(
+            header::CACHE_CONTROL,
+            "public, max-age=15, stale-while-revalidate=60",
+        )],
         Json(SeriesListResponse {
             cards: cards.into_iter().map(map_card).collect(),
             next,
@@ -450,13 +450,14 @@ pub async fn series_detail(
             number: c.number,
         })
         .collect();
-    let first_chapter = mangaread_core::service::series::first_chapter(&manga_entries, &db).map(
-        |fc| ChapterLinkDto {
-            manga_id: fc.manga_id,
-            chapter_id: fc.chapter_id,
-            number: fc.number,
-        },
-    );
+    let first_chapter =
+        mangaread_core::service::series::first_chapter(&manga_entries, &db).map(|fc| {
+            ChapterLinkDto {
+                manga_id: fc.manga_id,
+                chapter_id: fc.chapter_id,
+                number: fc.number,
+            }
+        });
     let cover_url = s
         .cover_override
         .clone()
@@ -550,13 +551,14 @@ pub async fn read_chapter(
             manga_id,
             number: c.number,
         });
-    let next_chapter = current_idx
-        .and_then(|i| all_chapters.get(i + 1))
-        .map(|c| ReaderChapterStubDto {
-            id: c.id,
-            manga_id,
-            number: c.number,
-        });
+    let next_chapter =
+        current_idx
+            .and_then(|i| all_chapters.get(i + 1))
+            .map(|c| ReaderChapterStubDto {
+                id: c.id,
+                manga_id,
+                number: c.number,
+            });
     let upcoming: Vec<ReaderUpcomingDto> = current_idx
         .map(|i| all_chapters.iter().skip(i + 1).take(3).collect::<Vec<_>>())
         .unwrap_or_default()
@@ -860,14 +862,8 @@ pub async fn complete_setup(
 
     let token = new_token();
     let max_age = lifetime_for_remember(true);
-    if mangaread_core::db::insert_session(
-        &db,
-        user_id,
-        &token,
-        &session_expires_at(max_age),
-        "web",
-    )
-    .is_err()
+    if mangaread_core::db::insert_session(&db, user_id, &token, &session_expires_at(max_age), "web")
+        .is_err()
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -978,10 +974,7 @@ pub async fn update_password(
 }
 
 /// `GET /api/v1/legal/{kind}`
-pub async fn legal(
-    State(state): State<Arc<AppState>>,
-    Path(kind): Path<String>,
-) -> Response {
+pub async fn legal(State(state): State<Arc<AppState>>, Path(kind): Path<String>) -> Response {
     let (key, title, fallback) = match kind.as_str() {
         "terms" => (
             "legal_terms",

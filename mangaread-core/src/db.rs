@@ -1665,7 +1665,7 @@ fn map_user_row(row: &rusqlite::Row) -> rusqlite::Result<User> {
         name: row.get(1)?,
         email: row.get(2)?,
         password_hash: row.get(3)?,
-        role: Role::from_str(&row.get::<_, String>(4)?),
+        role: row.get::<_, String>(4)?.parse().unwrap(),
         locale: row.get(5)?,
         created_at: row.get(6)?,
         banned_at: row.get(7)?,
@@ -3267,9 +3267,11 @@ mod tests {
             ReaderPrefs::default()
         );
         // Illegal values are normalized on write.
-        let mut p = ReaderPrefs::default();
-        p.layout = "nope".into();
-        p.max_w = 99999;
+        let p = ReaderPrefs {
+            layout: "nope".into(),
+            max_w: 99999,
+            ..Default::default()
+        };
         set_reader_prefs(&conn, uid, &p).unwrap();
         let got = get_reader_prefs(&conn, uid).unwrap();
         assert_eq!(got.layout, "strip");
