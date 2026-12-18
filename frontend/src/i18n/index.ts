@@ -3,8 +3,33 @@ import { fr } from './fr';
 import { es } from './es';
 import { de } from './de';
 import { ja } from './ja';
+import { ko } from './ko';
+import { zh } from './zh';
+import { pt } from './pt';
+import { it } from './it';
+import { ar } from './ar';
+import { ru } from './ru';
+import { id } from './id';
+import { vi } from './vi';
+import { tr } from './tr';
+import { pl } from './pl';
 
-export type Locale = 'en' | 'fr' | 'es' | 'de' | 'ja';
+export type Locale =
+  | 'en'
+  | 'fr'
+  | 'es'
+  | 'de'
+  | 'ja'
+  | 'ko'
+  | 'zh'
+  | 'pt'
+  | 'it'
+  | 'ar'
+  | 'ru'
+  | 'id'
+  | 'vi'
+  | 'tr'
+  | 'pl';
 
 export const SUPPORTED_LOCALES: { code: Locale; label: string; short: string }[] = [
   { code: 'en', label: 'English', short: 'EN' },
@@ -12,6 +37,16 @@ export const SUPPORTED_LOCALES: { code: Locale; label: string; short: string }[]
   { code: 'es', label: 'Español', short: 'ES' },
   { code: 'de', label: 'Deutsch', short: 'DE' },
   { code: 'ja', label: '日本語', short: 'JA' },
+  { code: 'ko', label: '한국어', short: 'KO' },
+  { code: 'zh', label: '简体中文', short: 'ZH' },
+  { code: 'pt', label: 'Português', short: 'PT' },
+  { code: 'it', label: 'Italiano', short: 'IT' },
+  { code: 'ar', label: 'العربية', short: 'AR' },
+  { code: 'ru', label: 'Русский', short: 'RU' },
+  { code: 'id', label: 'Bahasa Indonesia', short: 'ID' },
+  { code: 'vi', label: 'Tiếng Việt', short: 'VI' },
+  { code: 'tr', label: 'Türkçe', short: 'TR' },
+  { code: 'pl', label: 'Polski', short: 'PL' },
 ];
 
 export const LANG_COOKIE = 'mangaread_lang';
@@ -22,13 +57,29 @@ const dictionaries: Record<Locale, Messages> = {
   es,
   de,
   ja,
+  ko,
+  zh,
+  pt,
+  it,
+  ar,
+  ru,
+  id,
+  vi,
+  tr,
+  pl,
 };
+
+const SUPPORTED_SET = new Set<string>(SUPPORTED_LOCALES.map((l) => l.code));
+
+export function isRtlLocale(locale: Locale): boolean {
+  return locale === 'ar';
+}
 
 export function normalizeLocale(raw?: string | null): Locale | null {
   if (!raw) return null;
   const code = raw.trim().toLowerCase().slice(0, 2);
-  if (code === 'en' || code === 'fr' || code === 'es' || code === 'de' || code === 'ja') {
-    return code;
+  if (SUPPORTED_SET.has(code)) {
+    return code as Locale;
   }
   return null;
 }
@@ -58,7 +109,7 @@ function acceptLanguageLocale(request: Request): Locale | null {
 
 /**
  * Resolve active UI locale:
- * 1. Explicit `mangaread_lang` cookie (set by navbar language switcher)
+ * 1. Explicit `mangaread_lang` cookie (set from /settings)
  * 2. Logged-in user's saved profile locale
  * 3. Browser `Accept-Language` header
  * 4. Fallback `en`

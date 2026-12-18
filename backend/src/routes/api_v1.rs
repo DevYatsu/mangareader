@@ -919,7 +919,23 @@ pub async fn update_profile(
         )
             .into_response();
     }
-    if !matches!(body.locale.as_str(), "en" | "fr" | "es" | "de" | "ja") {
+    if !matches!(
+        body.locale.as_str(),
+        "en" | "fr"
+            | "es"
+            | "de"
+            | "ja"
+            | "ko"
+            | "zh"
+            | "pt"
+            | "it"
+            | "ar"
+            | "ru"
+            | "id"
+            | "vi"
+            | "tr"
+            | "pl"
+    ) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": "Unknown locale." })),

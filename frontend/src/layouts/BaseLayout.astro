@@ -4,7 +4,7 @@ import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
 import type { MetaResponse } from '../lib/api';
 import { resolveTheme, siteConfig, themeStyleAttr } from '../config/site';
-import { resolveLocale, getMessages } from '../i18n';
+import { resolveLocale, getMessages, isRtlLocale } from '../i18n';
 
 interface Props {
   title: string;
@@ -35,7 +35,7 @@ const t = getMessages(locale);
 ---
 
 <!doctype html>
-<html lang={locale} class="dark" style={themeStyleAttr(theme)}>
+<html lang={locale} dir={isRtlLocale(locale) ? 'rtl' : 'ltr'} class="dark" style={themeStyleAttr(theme)}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

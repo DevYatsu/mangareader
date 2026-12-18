@@ -30,7 +30,7 @@ docker compose logs backend | grep "First-time setup"
 - **Smooth reader** — Strip, single-page, and double-spread modes, RTL/LTR, reload position restore, keyboard shortcuts, and cached image proxy.
 - **Multi-source catalog** — Merges titles across `demonicscans.org` and `manhuaplus.top` with background chapter sync.
 - **Accounts & sync** — Reading progress, shelves, bookmarks, comments, and OAuth (Google, GitHub, Discord).
-- **Customizable & multilingual** — Live branding/theme tokens, Markdown Terms/Privacy pages, and 5 UI languages (`en`, `fr`, `es`, `de`, `ja`).
+- **Customizable & multilingual** — Live branding/theme tokens, Markdown Terms/Privacy pages, and 15 UI languages (`en`, `fr`, `es`, `de`, `ja`, `ko`, `zh`, `pt`, `it`, `ar`, `ru`, `id`, `vi`, `tr`, `pl`).
 - **Admin console** — Cover uploads, visual series merging, source health, cache caps, user roles, and moderation queue.
 
 ## Local Development
