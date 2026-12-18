@@ -16,6 +16,7 @@ cache/
 
 # Rust & Node/Astro build outputs
 /target
+backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/.astro/

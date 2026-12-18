@@ -1,11 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["mangaread-core", "scraper"]
+
 [package]
 name = "backend"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mangaread-core = { path = "../mangaread-core" }
-manga-scraper = { path = "../scraper" }
+mangaread-core = { path = "mangaread-core" }
+manga-scraper = { path = "scraper" }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["compression-gzip", "compression-br"] }

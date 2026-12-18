@@ -9,7 +9,7 @@ services:
   backend:
     image: ghcr.io/devyatsu/mangareader:latest
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: mangaread-backend
     volumes:
