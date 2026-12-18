@@ -3,7 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import MangaCard from '../components/MangaCard.astro';
 import MangaEmptyArt from '../components/MangaEmptyArt.astro';
 import SectionHeading from '../components/SectionHeading.astro';
-import { apiFetch, fetchMeta, type HomeResponse } from '../lib/api';
+import { apiFetch, fetchMeta, type HomeResponse, type RecentChapterDto } from '../lib/api';
 import { chapterCountLabel, formatAbsoluteDate, formatChapter, relativeTime } from '../lib/time';
 import { resolveLocale, getMessages } from '../i18n';
 
@@ -30,6 +30,35 @@ const featuredCarousel = home.featured;
 const carouselCopies = featuredCarousel.length > 0 ? 2 * Math.ceil(5 / featuredCarousel.length) + 1 : 0;
 const carouselSlides = Array.from({ length: carouselCopies }, () => featuredCarousel).flat();
 const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
+
+// Group consecutive recent chapters by series for the Latest Releases feed
+interface SeriesReleaseGroup {
+  manga_id: number;
+  series_title: string;
+  cover_url: string | null;
+  chapters: RecentChapterDto[];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isRecent = (dt: string) => {
+  const ts = Date.parse(dt.includes('T') ? dt : dt.replace(' ', 'T') + 'Z');
+  return !Number.isNaN(ts) && Date.now() - ts < DAY_MS;
+};
+
+const releaseGroups: SeriesReleaseGroup[] = [];
+for (const ch of home.recent) {
+  const last = releaseGroups[releaseGroups.length - 1];
+  if (last && last.manga_id === ch.manga_id) {
+    last.chapters.push(ch);
+  } else {
+    releaseGroups.push({
+      manga_id: ch.manga_id,
+      series_title: ch.series_title,
+      cover_url: ch.cover_url,
+      chapters: [ch],
+    });
+  }
+}
 ---
 
 <BaseLayout title={t.home.title} meta={meta} activeNav="home" ogImage={spotlight?.cover_url} fullBleed={true}>
@@ -119,8 +148,9 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
                   {spotlight.title.charAt(0).toUpperCase()}
                 </div>
               )}
-              <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-4">
-                <span class="inline-flex rounded-md bg-accent px-2 py-0.5 font-display text-xs font-semibold text-accent-fg">
+              <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-1/2" aria-hidden="true" />
+              <div class="absolute inset-x-0 bottom-0 p-4">
+                <span class="frosted-pill inline-flex rounded-md px-2 py-0.5 font-display text-xs font-semibold text-zinc-100 tabular-nums">
                   {chapterCountLabel(spotlight.chapter_count)}
                 </span>
               </div>
@@ -140,7 +170,9 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
       data-carousel-count={featuredCarousel.length}
       data-carousel-base={carouselBase}
     >
-      <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <!-- Ambient glow backdrop -->
+      <div class="ambient-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+      <div class="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
         <SectionHeading title={t.home.recentlyActive} href="/series" linkLabel={t.home.browseAllShort} />
         <div class="relative mt-5" data-carousel-root>
           <button
@@ -205,20 +237,52 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
         home.continuing.length > 0 && (
           <section class="space-y-5">
             <SectionHeading title={t.home.continueReading} href="/library" linkLabel={t.home.viewLibrary} />
-            <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {home.continuing.map((item) => {
-                const badge = item.is_next
+                const chapterLabel = item.is_next
                   ? `${t.home.nextPrefix} · ${t.home.chPrefix} ${formatChapter(item.chapter_number)}`
                   : item.page > 1
                     ? `${t.home.chPrefix} ${formatChapter(item.chapter_number)} · p. ${item.page}`
                     : `${t.home.chPrefix} ${formatChapter(item.chapter_number)}`;
                 return (
-                  <MangaCard
+                  <a
                     href={`/read/${item.manga_id}/${item.chapter_id}`}
-                    title={item.series_title}
-                    coverUrl={item.cover_url}
-                    badge={badge}
-                  />
+                    class="hover-lift group flex items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated"
+                  >
+                    <div class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10">
+                      {item.cover_url ? (
+                        <img
+                          src={item.cover_url}
+                          alt=""
+                          width="56"
+                          height="80"
+                          loading="lazy"
+                          decoding="async"
+                          class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div class="flex h-full w-full items-center justify-center font-display text-lg font-bold text-zinc-700">
+                          {item.series_title.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <h3 class="truncate font-display text-sm font-semibold text-zinc-100 transition group-hover:text-accent">
+                        {item.series_title}
+                      </h3>
+                      <div class="flex items-center gap-2">
+                        <span class="inline-flex rounded-md bg-accent-soft px-2 py-0.5 font-display text-[11px] font-semibold text-accent tabular-nums">
+                          {chapterLabel}
+                        </span>
+                      </div>
+                      <span class="inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg transition group-hover:bg-accent-hover">
+                        <svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <path d="M8 5.14v14l11-7-11-7z" />
+                        </svg>
+                        {t.home.chPrefix} {formatChapter(item.chapter_number)}
+                      </span>
+                    </div>
+                  </a>
                 );
               })}
             </div>
@@ -250,7 +314,7 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
           {home.library_new.map((ch) => (
             <a
               href={`/read/${ch.manga_id}/${ch.chapter_id}`}
-              class="group flex items-center gap-4 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated"
+              class="hover-lift group flex items-center gap-4 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated"
             >
               <div class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10">
                 {ch.cover_url ? (
@@ -297,12 +361,12 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
       </section>
     )}
 
-    <!-- Latest Updates Feed -->
+    <!-- Latest Updates Feed — Asura/Demonic style release cards -->
     {showSection('latest') && (
       <section class="space-y-5">
         <SectionHeading title={t.home.latestReleases} href="/series" linkLabel={t.home.allSeries} />
 
-        {home.recent.length === 0 ? (
+        {releaseGroups.length === 0 ? (
           <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-16 text-center">
             <MangaEmptyArt variant="chapter" />
             <p class="font-display text-base font-semibold text-zinc-300">{t.home.noChaptersYet}</p>
@@ -311,61 +375,66 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
             </p>
           </div>
         ) : (
-          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {home.recent.map((ch) => (
-              <a
-                href={`/read/${ch.manga_id}/${ch.chapter_id}`}
-                class="group flex items-center gap-4 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-white/15 hover:bg-surface-elevated"
-              >
-                <div class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-zinc-900 ring-1 ring-white/10">
-                  {ch.cover_url ? (
+          <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {releaseGroups.map((group) => (
+              <div class="hover-lift flex gap-4 rounded-2xl border border-white/[0.07] bg-surface p-4 transition hover:border-accent-border hover:bg-surface-elevated">
+                <!-- Cover thumbnail -->
+                <a
+                  href={`/series/${group.manga_id}`}
+                  class="h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10 sm:h-28 sm:w-20"
+                >
+                  {group.cover_url ? (
                     <img
-                      src={ch.cover_url}
+                      src={group.cover_url}
                       alt=""
+                      width="80"
+                      height="112"
                       loading="lazy"
-                      class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      decoding="async"
+                      class="h-full w-full object-cover"
                     />
                   ) : (
-                    <div class="flex h-full w-full items-center justify-center font-display text-lg font-bold text-zinc-700">
-                      {ch.series_title.charAt(0).toUpperCase()}
+                    <div class="flex h-full w-full items-center justify-center font-display text-xl font-bold text-zinc-700">
+                      {group.series_title.charAt(0).toUpperCase()}
                     </div>
                   )}
-                </div>
+                </a>
 
-                <div class="min-w-0 flex-1 space-y-1">
-                  <h3 class="truncate font-display text-sm font-semibold text-zinc-100 transition group-hover:text-accent">
-                    {ch.series_title}
-                  </h3>
-                  <div class="flex items-center gap-2 text-xs">
-                    <span class="inline-flex rounded-md bg-white/[0.07] px-2 py-0.5 font-display font-semibold text-zinc-200 transition group-hover:bg-accent-soft group-hover:text-accent tabular-nums">
-                      {t.home.chPrefix} {formatChapter(ch.chapter_number)}
-                    </span>
-                    {ch.chapter_title && (
-                      <span class="truncate text-zinc-400">{ch.chapter_title}</span>
-                    )}
+                <!-- Series title + chapter pills -->
+                <div class="min-w-0 flex-1 space-y-2">
+                  <a
+                    href={`/series/${group.manga_id}`}
+                    class="block truncate font-display text-sm font-bold text-zinc-100 transition hover:text-accent"
+                  >
+                    {group.series_title}
+                  </a>
+                  <div class="flex flex-wrap gap-1.5">
+                    {group.chapters.map((ch) => {
+                      const recent = isRecent(ch.created_at);
+                      return (
+                        <a
+                          href={`/read/${ch.manga_id}/${ch.chapter_id}`}
+                          class="group/chip inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-accent-border hover:bg-accent-soft hover:text-accent"
+                        >
+                          {recent && (
+                            <span class="new-dot h-1.5 w-1.5 rounded-full bg-accent" aria-label="New" />
+                          )}
+                          <span class="font-display font-semibold tabular-nums">
+                            {t.home.chPrefix} {formatChapter(ch.chapter_number)}
+                          </span>
+                          <time
+                            datetime={ch.created_at}
+                            title={formatAbsoluteDate(ch.created_at)}
+                            class="text-[10px] text-zinc-500 tabular-nums"
+                          >
+                            {relativeTime(ch.created_at)}
+                          </time>
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
-
-                <div class="flex shrink-0 items-center gap-2 text-zinc-500">
-                  <time
-                    datetime={ch.created_at}
-                    title={formatAbsoluteDate(ch.created_at)}
-                    class="text-xs tabular-nums"
-                  >
-                    {relativeTime(ch.created_at)}
-                  </time>
-                  <svg
-                    class="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:text-accent"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    aria-hidden="true"
-                  >
-                    <path d="M5 12h14m-7-7 7 7-7 7" />
-                  </svg>
-                </div>
-              </a>
+              </div>
             ))}
           </div>
         )}
@@ -605,11 +674,12 @@ const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
                 : `<div class="flex h-full w-full items-center justify-center bg-zinc-900 font-display text-4xl font-bold text-zinc-700">${(item.title || '?').charAt(0).toUpperCase()}</div>`;
               return `
                 <a href="/read/${item.manga_id}/${item.chapter_id}" class="group block">
-                  <div class="koma-sheen relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] transition duration-300 group-hover:-translate-y-1 group-hover:ring-accent-border">
+                  <div class="hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] group-hover:ring-accent-border">
                     ${cover}
-                    <span class="absolute top-2.5 left-2.5 z-10 rounded-md border border-white/15 bg-obsidian/75 px-2 py-0.5 font-display text-[11px] font-semibold text-zinc-100 backdrop-blur-md">${chPrefix} ${item.chapter_number}</span>
-                    <div class="absolute inset-x-0 bottom-0 z-10 border-t border-white/10 bg-obsidian/65 px-3 py-2.5 backdrop-blur-md group-hover:bg-obsidian/80">
-                      <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold text-white group-hover:text-accent">${item.title}</h3>
+                    <span class="frosted-pill absolute top-2.5 left-2.5 z-10 rounded-md px-2 py-0.5 font-display text-[11px] font-semibold text-zinc-100 tabular-nums">${chPrefix} ${item.chapter_number}</span>
+                    <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 z-10 h-2/3" aria-hidden="true"></div>
+                    <div class="absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pt-8">
+                      <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold text-white drop-shadow-md group-hover:text-accent">${item.title}</h3>
                     </div>
                     <div class="absolute inset-x-0 bottom-0 z-20 h-1 bg-white/15"><div class="h-full bg-accent" style="width:${pct}%"></div></div>
                   </div>

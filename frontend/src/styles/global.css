@@ -247,3 +247,94 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ==========================================================================
+   WEBTOON / Asura / Demonic UI Primitives
+   ========================================================================== */
+
+/* Ambient radial glow backdrop for hero carousels */
+.ambient-glow {
+  background: radial-gradient(
+    ellipse 90% 70% at 50% 0%,
+    var(--brand-accent-soft) 0%,
+    transparent 70%
+  );
+}
+
+/* Bold bottom gradient scrim for cover title overlays */
+.cover-scrim {
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 0.55) 40%,
+    rgba(0, 0, 0, 0.15) 70%,
+    transparent 100%
+  );
+}
+
+/* Frosted glass pill overlay */
+.frosted-pill {
+  background: color-mix(in srgb, var(--brand-bg) 70%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* "NEW" pulse dot for recent releases (<24h) */
+@keyframes newPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.82);
+  }
+}
+
+.new-dot {
+  animation: newPulse 2s ease-in-out infinite;
+}
+
+/* Smooth hover lift for cards */
+.hover-lift {
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms ease,
+    border-color 200ms ease;
+}
+
+.hover-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 40 -12px rgba(0, 0, 0, 0.7);
+}
+
+/* Segmented control container for sort pills */
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--brand-bg) 60%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.segmented-item {
+  border-radius: 0.5rem;
+  padding: 0.375rem 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: all 180ms ease;
+  color: #a1a1aa;
+}
+
+.segmented-item:hover {
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.segmented-item[data-active="true"] {
+  background: var(--brand-accent);
+  color: var(--brand-accent-fg);
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--brand-accent) 50%, transparent);
+}

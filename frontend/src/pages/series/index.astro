@@ -42,29 +42,36 @@ const nextHref = list.next
 ---
 
 <BaseLayout title={t.series.browseTitle} meta={meta} activeNav="series" hideNavSearch={true}>
-  <div class="space-y-8">
-    <!-- Header & Filter Deck -->
-    <div class="flex flex-col gap-6 rounded-2xl border border-white/[0.07] bg-surface p-6 sm:p-7">
-      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 class="font-display text-3xl font-bold tracking-tight text-white">
+  <!-- Sticky Filter / Sort Toolbar -->
+  <div class="sticky top-14 z-30 border-b border-white/[0.06] bg-obsidian/85 backdrop-blur-xl">
+    <div class="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <!-- Title + result count -->
+        <div class="flex items-center gap-3">
+          <h1 class="font-display text-xl font-bold tracking-tight text-white">
             {t.series.heading}
           </h1>
           {q && (
-            <p class="mt-1 text-sm text-zinc-400">
-              {list.cards.length} {list.cards.length === 1 ? t.series.resultSingular : t.series.resultPlural} {t.series.forQuery} "{q}"
-            </p>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">
+              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              {list.cards.length} {list.cards.length === 1 ? t.series.resultSingular : t.series.resultPlural}
+            </span>
           )}
         </div>
 
-        <form action="/series" method="get" role="search" class="flex w-full max-w-md items-center gap-2">
+        <!-- Single search bar -->
+        <form action="/series" method="get" role="search" class="flex w-full max-w-sm items-center gap-2">
           <div class="relative flex-1">
             <svg
-              class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+              class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              aria-hidden="true"
             >
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.3-4.3" />
@@ -76,55 +83,49 @@ const nextHref = list.next
               value={q}
               placeholder={t.series.searchPlaceholder}
               aria-label={t.series.searchPlaceholder}
-              class="w-full rounded-xl border border-white/10 bg-obsidian py-2.5 pl-10 pr-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              class="w-full rounded-lg border border-white/10 bg-surface py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
-            <kbd
-              class="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-flex h-5 items-center rounded border border-white/10 bg-white/[0.04] px-1.5 font-mono text-[10px] font-medium text-zinc-500"
-            >
-              /
-            </kbd>
+            {q && (
+              <a
+                href={`/series?sort=${list.sort}`}
+                class="pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
+                aria-label={t.series.clearBtn}
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </a>
+            )}
           </div>
-          <button
-            type="submit"
-            class="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
-          >
-            {t.series.searchBtn}
-          </button>
-          {q && (
-            <a
-              href="/series"
-              class="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-white/[0.08]"
-            >
-              {t.series.clearBtn}
-            </a>
-          )}
         </form>
       </div>
 
-      {!q && (
-        <div class="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
-          <span class="mr-2 text-xs font-medium uppercase tracking-wider text-zinc-500">{t.series.sortBy}</span>
+      <!-- Segmented sort pills -->
+      <div class="mt-3 flex items-center gap-2">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-500">{t.series.sortBy}</span>
+        <div class="segmented">
           {sortOptions.map((opt) => {
             const active = list.sort === opt.key;
+            const href = q
+              ? `/series?q=${encodeURIComponent(q)}&sort=${opt.key}`
+              : `/series?sort=${opt.key}`;
             return (
               <a
-                href={`/series?sort=${opt.key}`}
+                href={href}
                 aria-current={active ? 'page' : undefined}
-                class:list={[
-                  'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
-                  active
-                    ? 'bg-accent text-accent-fg shadow-sm'
-                    : 'bg-white/[0.05] text-zinc-400 hover:bg-white/[0.09] hover:text-zinc-100',
-                ]}
+                data-active={active}
+                class="segmented-item"
               >
                 {opt.label}
               </a>
             );
           })}
         </div>
-      )}
+      </div>
     </div>
+  </div>
 
+  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
     <!-- Results Grid -->
     {list.cards.length === 0 ? (
       <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
@@ -160,7 +161,7 @@ const nextHref = list.next
         </div>
 
         {(after || nextHref) && (
-          <nav class="flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
+          <nav class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
             <div>
               {after && (
                 <a
