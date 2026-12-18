@@ -33,7 +33,7 @@ const list: SeriesListResponse = listRes.data ?? {
 const sortOptions = [
   { key: 'updated', label: t.series.sortUpdated },
   { key: 'added', label: t.series.sortAdded },
-  { key: 'title', label: t.series.sortTitle },
+  { key: 'az', label: t.series.sortTitle },
 ];
 
 const nextHref = list.next
@@ -51,19 +51,38 @@ const nextHref = list.next
           <h1 class="font-display text-xl font-bold tracking-tight text-white">
             {t.series.heading}
           </h1>
-          {q && (
-            <span class="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">
-              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
+          <span
+            id="catalog-result-count"
+            class:list={[
+              'inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent',
+              !q && 'hidden',
+            ]}
+          >
+            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <span id="catalog-result-count-text">
               {list.cards.length} {list.cards.length === 1 ? t.series.resultSingular : t.series.resultPlural}
             </span>
-          )}
+          </span>
         </div>
 
         <!-- Single search bar -->
-        <form action="/series" method="get" role="search" class="flex w-full max-w-sm items-center gap-2">
+        <form
+          id="catalog-search-form"
+          action="/series"
+          method="get"
+          role="search"
+          data-sort={list.sort}
+          data-result-singular={t.series.resultSingular}
+          data-result-plural={t.series.resultPlural}
+          data-no-match={t.series.noMatch}
+          data-no-match-hint={t.series.noMatchHint}
+          data-back-to-all={t.series.backToAll}
+          class="flex w-full max-w-sm items-center gap-2"
+        >
+          <input type="hidden" name="sort" value={list.sort} />
           <div class="relative flex-1">
             <svg
               class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
@@ -81,21 +100,29 @@ const nextHref = list.next
               type="search"
               name="q"
               value={q}
+              autocomplete="off"
               placeholder={t.series.searchPlaceholder}
               aria-label={t.series.searchPlaceholder}
               class="w-full rounded-lg border border-white/10 bg-surface py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
-            {q && (
-              <a
-                href={`/series?sort=${list.sort}`}
-                class="pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
-                aria-label={t.series.clearBtn}
-              >
-                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </a>
-            )}
+            <span
+              id="catalog-search-spinner"
+              class="pointer-events-none absolute right-2.5 top-1/2 hidden h-3.5 w-3.5 -translate-y-1/2 animate-spin rounded-full border-2 border-white/15 border-t-accent"
+              aria-hidden="true"
+            />
+            <button
+              id="catalog-clear-btn"
+              type="button"
+              class:list={[
+                'pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 transition hover:text-zinc-200 cursor-pointer',
+                !q && 'hidden',
+              ]}
+              aria-label={t.series.clearBtn}
+            >
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
           </div>
         </form>
       </div>
@@ -125,7 +152,7 @@ const nextHref = list.next
     </div>
   </div>
 
-  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+  <div id="catalog-results-container" class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
     <!-- Results Grid -->
     {list.cards.length === 0 ? (
       <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
@@ -161,7 +188,7 @@ const nextHref = list.next
         </div>
 
         {(after || nextHref) && (
-          <nav class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
+          <nav id="catalog-pagination" class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
             <div>
               {after && (
                 <a
@@ -188,3 +215,136 @@ const nextHref = list.next
     )}
   </div>
 </BaseLayout>
+
+<script>
+  import { chapterCountLabel } from '../../lib/time';
+
+  const form = document.getElementById('catalog-search-form') as HTMLFormElement | null;
+  const input = document.getElementById('catalog-search-input') as HTMLInputElement | null;
+  const clearBtn = document.getElementById('catalog-clear-btn') as HTMLButtonElement | null;
+  const spinner = document.getElementById('catalog-search-spinner');
+  const countBadge = document.getElementById('catalog-result-count');
+  const countText = document.getElementById('catalog-result-count-text');
+  const container = document.getElementById('catalog-results-container');
+
+  function escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderCard(s: { id: number; title: string; cover_url: string | null; chapter_count: number }): string {
+    const title = escapeHtml(s.title);
+    const badge = escapeHtml(chapterCountLabel(s.chapter_count));
+    const cover = s.cover_url
+      ? `<img src="${escapeHtml(s.cover_url)}" alt="${title}" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]" />`
+      : `<div class="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-surface-elevated to-obsidian p-4 text-center"><span class="font-display text-3xl font-bold text-zinc-700">${escapeHtml(s.title.slice(0, 2).toUpperCase())}</span></div>`;
+    return `
+      <a href="/series/${s.id}" class="group relative flex flex-col focus:outline-none">
+        <div class="koma-frame hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-surface shadow-lg shadow-black/40 transition-all duration-300 group-hover:border-accent-border group-hover:shadow-2xl group-hover:shadow-black/70">
+          ${cover}
+          <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-3/5"></div>
+          <span class="frosted-pill absolute right-2 top-2 rounded-md px-2 py-0.5 text-[11px] font-semibold text-zinc-100 tabular-nums">${badge}</span>
+          <div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pt-10">
+            <h3 class="line-clamp-2 font-display text-[13px] font-bold leading-snug text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] transition-colors group-hover:text-accent">${title}</h3>
+          </div>
+        </div>
+      </a>
+    `;
+  }
+
+  if (form && input && container) {
+    const sort = form.dataset.sort || 'updated';
+    const singular = form.dataset.resultSingular || 'result';
+    const plural = form.dataset.resultPlural || 'results';
+    const noMatch = form.dataset.noMatch || 'No results for';
+    const noMatchHint = form.dataset.noMatchHint || 'Try a different search term.';
+    const backToAll = form.dataset.backToAll || 'Back to all series';
+    const initialHtml = container.innerHTML;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+
+    async function runSearch(rawQuery: string) {
+      const q = rawQuery.trim();
+      clearBtn?.classList.toggle('hidden', q.length === 0);
+
+      const url = new URL(window.location.href);
+      if (q) {
+        url.searchParams.set('q', q);
+        url.searchParams.delete('after');
+      } else {
+        url.searchParams.delete('q');
+      }
+      url.searchParams.set('sort', sort);
+      window.history.replaceState({}, '', url.pathname + url.search);
+
+      if (controller) controller.abort();
+
+      if (!q && !new URLSearchParams(window.location.search).get('q')) {
+        spinner?.classList.add('hidden');
+        countBadge?.classList.add('hidden');
+        if (!form!.dataset.initialQuery) {
+          container!.innerHTML = initialHtml;
+          return;
+        }
+      }
+
+      controller = new AbortController();
+      spinner?.classList.remove('hidden');
+      clearBtn?.classList.add('hidden');
+
+      try {
+        const params = new URLSearchParams({ sort });
+        if (q) params.set('q', q);
+        const res = await fetch(`/api/v1/series?${params.toString()}`, { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        const cards = Array.isArray(data.cards) ? data.cards : [];
+
+        if (countBadge && countText) {
+          countBadge.classList.toggle('hidden', q.length === 0);
+          countText.textContent = `${cards.length} ${cards.length === 1 ? singular : plural}`;
+        }
+
+        if (cards.length === 0) {
+          container!.innerHTML = `
+            <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
+              <p class="font-display text-lg font-semibold text-zinc-200">${escapeHtml(noMatch)} "${escapeHtml(q)}"</p>
+              <p class="mt-1.5 text-sm text-zinc-500">${escapeHtml(noMatchHint)}</p>
+              <a href="/series?sort=${encodeURIComponent(sort)}" class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12]">${escapeHtml(backToAll)}</a>
+            </div>
+          `;
+        } else {
+          container!.innerHTML = `
+            <div class="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              ${cards.map(renderCard).join('')}
+            </div>
+          `;
+        }
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+      } finally {
+        spinner?.classList.add('hidden');
+        clearBtn?.classList.toggle('hidden', input!.value.trim().length === 0);
+      }
+    }
+
+    form.dataset.initialQuery = input.value.trim();
+
+    input.addEventListener('input', () => {
+      const val = input.value;
+      clearBtn?.classList.toggle('hidden', val.trim().length === 0);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => runSearch(val), 220);
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      input.value = '';
+      input.focus();
+      if (timer !== null) window.clearTimeout(timer);
+      runSearch('');
+    });
+  }
+</script>
