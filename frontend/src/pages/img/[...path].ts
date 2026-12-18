@@ -22,6 +22,12 @@ export const GET: APIRoute = async ({ params, url, request }) => {
     resHeaders.set(key, value);
   });
 
+  // Set a long-lived immutable cache header on successful image responses
+  // when the backend doesn't provide one.
+  if (upstream.status === 200 && !resHeaders.has('cache-control')) {
+    resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+  }
+
   return new Response(upstream.body, {
     status: upstream.status,
     headers: resHeaders,

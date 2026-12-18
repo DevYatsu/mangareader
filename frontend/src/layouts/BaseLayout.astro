@@ -12,6 +12,7 @@ interface Props {
   activeNav?: 'home' | 'series' | 'library' | 'admin' | 'moderation' | 'none';
   description?: string;
   ogImage?: string | null;
+  preloadImage?: string | null;
   fullBleed?: boolean;
   centered?: boolean;
   hideNavSearch?: boolean;
@@ -23,6 +24,7 @@ const {
   activeNav = 'none',
   description = meta.tagline || meta.site_title,
   ogImage = null,
+  preloadImage = null,
   fullBleed = false,
   centered = false,
   hideNavSearch = false,
@@ -48,6 +50,7 @@ const t = getMessages(locale);
     <title>{fullTitle}</title>
     <link rel="preload" href="/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/space-grotesk-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+    {preloadImage && <link rel="preload" as="image" href={preloadImage} fetchpriority="high" />}
     <link rel="icon" type="image/svg+xml" href={siteConfig.logoUrl || '/favicon.svg'} />
   </head>
   <body

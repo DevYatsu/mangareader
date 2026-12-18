@@ -15,7 +15,14 @@ export default defineConfig({
     host: true,
     port: 4321,
   },
+  build: {
+    inlineStylesheets: 'always',
+  },
   vite: {
     plugins: [tailwindcss()],
+    build: {
+      minify: 'esbuild',
+      cssMinify: true,
+    },
   },
 });

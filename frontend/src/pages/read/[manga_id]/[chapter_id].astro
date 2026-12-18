@@ -1065,12 +1065,11 @@ const payload = data
           { passive: true },
         );
 
-        // Flush exact reading position before reload or navigation away
+        // Flush exact reading position before reload or navigation away (bfcache-friendly)
         const flushPosition = () => {
           if (!restoring) saveScrollPosition();
         };
         window.addEventListener('pagehide', flushPosition);
-        window.addEventListener('beforeunload', flushPosition);
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'hidden') flushPosition();
         });
