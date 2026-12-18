@@ -1,48 +1,75 @@
-# MangaRead — run the published image.
+# MangaRead — Rust API backend + Astro SSR frontend.
 #
-#   docker compose up -d
-#   docker compose logs mangaread | grep "setup token"   # first run only
+#   docker compose up -d --build
+#   docker compose logs backend | grep "First-time setup"   # first run only
 #
-# Then open http://localhost:3000/setup, paste the token, and create your
-# admin account. Branding and email are configured from /admin afterwards.
+# Then open http://localhost:4321/setup, paste the token, and create your
+# admin account. Branding, series covers, and Resend email are configured in /admin.
 services:
-  mangaread:
+  backend:
     image: ghcr.io/devyatsu/mangareader:latest
-    container_name: mangaread
-    ports:
-      - "3000:3000"
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mangaread-backend
     volumes:
-      # The SQLite database lives here; back up this volume.
+      # SQLite database, cached chapter images, and uploaded covers live here.
       - mangaread_data:/app/data
     environment:
       - MANGAREAD_DB=/app/data/mangaread.db
+      - MANGAREAD_CACHE_DIR=/app/data/cache
+      - CHROMEDRIVER_PATH=/usr/bin/chromedriver
       # Public URL used in emailed links and OAuth callbacks.
-      - MANGAREAD_BASE_URL=http://localhost:3000
+      - MANGAREAD_BASE_URL=${MANGAREAD_BASE_URL:-http://localhost:4321}
       # Set to 1 when served over HTTPS (marks the session cookie Secure).
       # - MANGAREAD_COOKIE_SECURE=1
       # Set to 1 only behind a reverse proxy that sets X-Forwarded-For.
       # - MANGAREAD_TRUST_PROXY=1
-      # Optional: SMTP can also be set in /admin/email (that value wins).
-      # - SMTP_URL=smtps://user:password@smtp.example.com
-      # - SMTP_FROM=MangaRead <noreply@example.com>
-      - RUST_LOG=info
+      # Optional: Resend API key & From address can also be set in /admin/email.
+      # - RESEND_API_KEY=re_xxxxxxxx
+      # - EMAIL_FROM=MangaRead <noreply@example.com>
+      - SCRAPER_CONCURRENCY=${SCRAPER_CONCURRENCY:-4}
+      - SCRAPER_DISCOVERY_PAGES=${SCRAPER_DISCOVERY_PAGES:-5}
+      - SCRAPER_CHAPTER_BATCH=${SCRAPER_CHAPTER_BATCH:-0}
+      - RUST_LOG=${RUST_LOG:-info}
     restart: unless-stopped
     init: true
-    # Headless Chromium (used to fetch chapters) needs SYS_ADMIN for its
-    # sandbox. A Chrome seccomp profile is the stricter alternative.
+    shm_size: "512mb"
     cap_add:
       - SYS_ADMIN
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
-      interval: 30s
-      timeout: 10s
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 15s
+      timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 20s
     deploy:
       resources:
         limits:
-          # Up to 3 Chromium sessions run during a sync; each needs ~300-500 MB.
           memory: 2g
+
+  frontend:
+    image: ghcr.io/devyatsu/mangareader-frontend:latest
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: mangaread-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${PORT:-4321}:4321"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=4321
+      - API_URL=http://backend:3000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4321/').then(r => process.exit(r.ok || r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
 volumes:
   mangaread_data:
