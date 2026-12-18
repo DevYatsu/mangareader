@@ -1,9 +1,13 @@
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   output: 'server',
+  srcDir: fileURLToPath(new URL('./src', import.meta.url)),
+  publicDir: fileURLToPath(new URL('./public', import.meta.url)),
+  outDir: fileURLToPath(new URL('./dist', import.meta.url)),
   adapter: node({
     mode: 'standalone',
   }),
