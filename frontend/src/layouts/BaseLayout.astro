@@ -1,0 +1,150 @@
+---
+import '../styles/global.css';
+import Navbar from '../components/Navbar.astro';
+import Footer from '../components/Footer.astro';
+import type { MetaResponse } from '../lib/api';
+import { resolveTheme, siteConfig, themeStyleAttr } from '../config/site';
+import { resolveLocale, getMessages } from '../i18n';
+
+interface Props {
+  title: string;
+  meta: MetaResponse;
+  activeNav?: 'home' | 'series' | 'library' | 'admin' | 'moderation' | 'none';
+  description?: string;
+  ogImage?: string | null;
+  fullBleed?: boolean;
+  centered?: boolean;
+  hideNavSearch?: boolean;
+}
+
+const {
+  title,
+  meta,
+  activeNav = 'none',
+  description = meta.tagline || meta.site_title,
+  ogImage = null,
+  fullBleed = false,
+  centered = false,
+  hideNavSearch = false,
+} = Astro.props;
+
+const theme = resolveTheme(meta.accent, meta.bg_page);
+const fullTitle = `${title} — ${meta.site_title}`;
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+---
+
+<!doctype html>
+<html lang={locale} class="dark" style={themeStyleAttr(theme)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content={theme.background} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    {ogImage && <meta property="og:image" content={ogImage} />}
+    <title>{fullTitle}</title>
+    <link rel="preload" href="/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/space-grotesk-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" type="image/svg+xml" href={siteConfig.logoUrl || '/favicon.svg'} />
+  </head>
+  <body
+    class="min-h-dvh flex flex-col bg-obsidian text-zinc-100"
+    data-user-id={meta.user ? String(meta.user.id) : undefined}
+    data-search-shortcut={siteConfig.features.searchShortcut ? '1' : '0'}
+  >
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-fg"
+    >
+      {t.nav.skipToContent}
+    </a>
+
+    {meta.needs_setup && Astro.url.pathname !== '/setup' && (
+      <div class="bg-accent/10 border-b border-accent/20 px-4 py-2.5">
+        <div class="mx-auto flex max-w-7xl items-center justify-between gap-4">
+          <p class="text-sm text-zinc-300">
+            First-time setup required — Create admin account
+          </p>
+          <a
+            href="/setup"
+            class="shrink-0 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover"
+          >
+            Set up now
+          </a>
+        </div>
+      </div>
+    )}
+
+    <Navbar meta={meta} activeNav={activeNav} hideSearch={hideNavSearch} locale={locale} t={t} />
+
+    <main
+      id="main-content"
+      class:list={[
+        'flex-1',
+        !fullBleed && 'mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-8 sm:py-10',
+        centered && 'flex flex-col justify-center',
+      ]}
+    >
+      <slot />
+    </main>
+
+    <Footer siteTitle={meta.site_title} tagline={meta.tagline} t={t} />
+
+    <div
+      id="toast-root"
+      class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"
+      aria-live="polite"
+    ></div>
+
+    <script>
+      if (document.body.dataset.searchShortcut === '1') {
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            const active = document.activeElement as HTMLElement | null;
+            if (active && (active.id === 'nav-search-input' || active.id === 'catalog-search-input')) {
+              active.blur();
+            }
+            return;
+          }
+          if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+          const tag = (document.activeElement?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+          const input = (document.getElementById('catalog-search-input') ||
+            document.getElementById('nav-search-input')) as HTMLInputElement | null;
+          if (input) {
+            e.preventDefault();
+            input.focus();
+            input.select();
+          }
+        });
+      }
+
+      (window as unknown as Record<string, unknown>).showToast = (
+        message: string,
+        tone: 'success' | 'error' | 'info' = 'info',
+      ) => {
+        const root = document.getElementById('toast-root');
+        if (!root) return;
+        const el = document.createElement('div');
+        const toneClasses =
+          tone === 'success'
+            ? 'border-emerald-500/30 bg-zinc-900/95 text-emerald-200'
+            : tone === 'error'
+              ? 'border-red-500/40 bg-zinc-900/95 text-red-200'
+              : 'border-white/10 bg-zinc-900/95 text-zinc-100';
+        el.className = `toast-enter pointer-events-auto flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium shadow-2xl shadow-black/60 backdrop-blur-xl ${toneClasses}`;
+        el.textContent = message;
+        root.appendChild(el);
+        window.setTimeout(() => {
+          el.style.transition = 'opacity 180ms ease, transform 180ms ease';
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          window.setTimeout(() => el.remove(), 200);
+        }, 3200);
+      };
+    </script>
+  </body>
+</html>

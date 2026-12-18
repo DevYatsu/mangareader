@@ -1,0 +1,249 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-var-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-var-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/space-grotesk-var-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("/fonts/space-grotesk-var-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --brand-accent: #f43f5e;
+  --brand-accent-fg: #ffffff;
+  --brand-bg: #09090b;
+  --brand-radius: 0.75rem;
+
+  /* Auto-derived semantic tokens from the two core brand inputs */
+  --brand-accent-hover: color-mix(in srgb, var(--brand-accent) 84%, white);
+  --brand-accent-soft: color-mix(in srgb, var(--brand-accent) 14%, transparent);
+  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 35%, transparent);
+  --brand-surface: color-mix(in srgb, var(--brand-bg) 94%, white);
+  --brand-surface-elevated: color-mix(in srgb, var(--brand-bg) 89%, white);
+}
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-obsidian: var(--brand-bg);
+  --color-surface: var(--brand-surface);
+  --color-surface-elevated: var(--brand-surface-elevated);
+
+  --color-accent: var(--brand-accent);
+  --color-accent-fg: var(--brand-accent-fg);
+  --color-accent-hover: var(--brand-accent-hover);
+  --color-accent-soft: var(--brand-accent-soft);
+  --color-accent-border: var(--brand-accent-border);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--brand-bg);
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--brand-bg);
+    color: #f4f4f5;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--brand-accent) 38%, transparent);
+    color: #ffffff;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: toastIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ==========================================================================
+   Manga & Webtoon Visual Identity (Screentones, Speedlines, Koma Panels)
+   ========================================================================== */
+
+/* Subtle manga halftone screentone dot texture */
+.manga-screentone {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--brand-accent) 22%, rgba(255, 255, 255, 0.14)) 1px,
+    transparent 1px
+  );
+  background-size: 10px 10px;
+}
+
+.manga-screentone-subtle {
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.065) 1px,
+    transparent 1px
+  );
+  background-size: 12px 12px;
+}
+
+/* Radial manga action speedlines */
+.manga-speedlines {
+  background-image: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg 6deg,
+    color-mix(in srgb, var(--brand-accent) 12%, transparent) 6deg 7.5deg,
+    transparent 7.5deg 15deg
+  );
+  mask-image: radial-gradient(circle at center, transparent 28%, black 85%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 28%, black 85%);
+}
+
+/* Crisp ink-frame manga panel shadow */
+.koma-frame {
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 4px 4px 0 0 color-mix(in srgb, var(--brand-accent) 45%, transparent);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.koma-frame:hover {
+  transform: translate(-2px, -2px);
+  border-color: color-mix(in srgb, var(--brand-accent) 65%, white);
+  box-shadow: 6px 6px 0 0 var(--brand-accent);
+}
+
+/* Diagonal ink/gloss sweep across manga covers on hover */
+.koma-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.12) 48%,
+    transparent 60%
+  );
+  transform: translateX(-130%);
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.group:hover .koma-sheen::after {
+  transform: translateX(130%);
+}
+
+/* Manga SFX float & ink-panel reveal animations */
+@keyframes komaReveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sfxFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(2deg);
+  }
+}
+
+@keyframes pageTurn {
+  0% {
+    opacity: 0;
+    transform: translateX(10px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes flipPage {
+  0%, 100% {
+    transform: rotateY(0deg);
+  }
+  50% {
+    transform: rotateY(-150deg);
+  }
+}
+
+.animate-koma-reveal {
+  animation: komaReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-sfx-float {
+  animation: sfxFloat 3.4s ease-in-out infinite;
+}
+
+.animate-page-turn {
+  animation: pageTurn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-flip-page {
+  transform-origin: left center;
+  animation: flipPage 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

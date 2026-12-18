@@ -1,0 +1,303 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+import { formatAbsoluteDate, relativeTime } from '../../lib/time';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+interface SourceItem {
+  name: string;
+  base_url: string;
+  disabled: boolean;
+  last_ok_at: string | null;
+  consecutive_failures: number;
+  last_error: string | null;
+}
+interface SourcesResponse {
+  sources: SourceItem[];
+  cache_used_mb: number;
+  cache_cap_mb: number;
+}
+
+const res = await apiFetch<SourcesResponse>('/api/v1/admin/sources', Astro.request);
+const data: SourcesResponse = res.data ?? { sources: [], cache_used_mb: 0, cache_cap_mb: 5120 };
+const cachePct = data.cache_cap_mb > 0
+  ? Math.min(100, Math.round((data.cache_used_mb / data.cache_cap_mb) * 100))
+  : 0;
+
+const sourceHealth = (src: SourceItem) => {
+  if (src.disabled) {
+    return { label: 'Paused', classes: 'bg-zinc-500/15 text-zinc-300' };
+  }
+  if (src.consecutive_failures > 0) {
+    return {
+      label: `Failing — ${src.consecutive_failures} error${src.consecutive_failures === 1 ? '' : 's'} in a row`,
+      classes: 'bg-red-500/15 text-red-300',
+    };
+  }
+  return { label: 'Healthy', classes: 'bg-emerald-500/15 text-emerald-300' };
+};
+
+const cachePresets = [
+  { label: '1 GiB', mb: 1024 },
+  { label: '5 GiB', mb: 5120 },
+  { label: '10 GiB', mb: 10240 },
+  { label: '20 GiB', mb: 20480 },
+];
+---
+
+<AdminLayout title="Sources & Cache" meta={meta} activeTab="sources">
+  <div class="space-y-6">
+    <section>
+      <div class="mb-3">
+        <h2 class="text-sm font-semibold text-white">Scraper sources</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">Check source health, start a scan, or pause automatic scans.</p>
+      </div>
+
+      {data.sources.length === 0 ? (
+        <div class="rounded-xl border border-dashed border-white/10 bg-surface p-8 text-center text-sm text-zinc-400">
+          No scraper sources are configured.
+        </div>
+      ) : (
+        <div class="grid gap-3">
+          {data.sources.map((src) => {
+            const health = sourceHealth(src);
+            return (
+              <article class="rounded-xl border border-white/[0.08] bg-surface p-4">
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <h3 class="text-sm font-semibold text-white">{src.name}</h3>
+                      <span class={`rounded-full px-2 py-0.5 text-xs font-medium ${health.classes}`}>
+                        {health.label}
+                      </span>
+                    </div>
+                    <p class="mt-1 break-all font-mono text-xs text-zinc-500">{src.base_url}</p>
+                    <p class="mt-2 text-xs text-zinc-500">
+                      {src.last_ok_at ? (
+                        <>
+                          Last successful scan:{' '}
+                          <time datetime={src.last_ok_at} title={formatAbsoluteDate(src.last_ok_at)}>
+                            {relativeTime(src.last_ok_at)}
+                          </time>
+                        </>
+                      ) : (
+                        'No successful scan yet'
+                      )}
+                    </p>
+                    {src.last_error && (
+                      <div class="mt-3 rounded-lg border border-red-500/20 bg-obsidian p-3">
+                        <p class="text-xs font-medium text-red-300">Latest error</p>
+                        <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-400">{src.last_error}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div class="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      data-scan-source={src.name}
+                      disabled={src.disabled}
+                      class="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                    >
+                      Scan now
+                    </button>
+                    <button
+                      type="button"
+                      data-toggle-source={src.name}
+                      class="rounded-lg border border-white/10 bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-accent-border hover:text-accent disabled:opacity-50 cursor-pointer"
+                    >
+                      {src.disabled ? 'Resume' : 'Pause'}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+
+    <section
+      class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface"
+      data-cache-section
+      data-cache-used={data.cache_used_mb}
+    >
+      <div class="flex flex-col gap-2 border-b border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Image cache storage</h2>
+          <p class="mt-0.5 text-xs text-zinc-500">Set the maximum disk space used for cached page images.</p>
+        </div>
+        <span class="w-fit rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent">Storage limit</span>
+      </div>
+
+      <div class="px-5 py-5">
+        <div>
+          <div class="flex items-end justify-between gap-4 text-sm">
+            <p class="text-zinc-400">
+              <strong class="font-semibold text-zinc-100" data-cache-used-label>{data.cache_used_mb} MiB</strong>
+              used of <span class="font-semibold text-zinc-200" data-cache-cap-label>{data.cache_cap_mb} MiB</span>
+            </p>
+            <span class="font-semibold text-zinc-300 tabular-nums" data-cache-percent-label>{cachePct}%</span>
+          </div>
+          <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-obsidian ring-1 ring-white/[0.06]" role="progressbar" aria-label="Image cache used" aria-valuemin="0" aria-valuemax="100" aria-valuenow={cachePct}>
+            <div class="h-full rounded-full bg-accent transition-all" style={`width: ${cachePct}%`} data-cache-bar></div>
+          </div>
+        </div>
+
+        <div class="mt-6 grid gap-6 border-t border-white/[0.06] pt-5 lg:grid-cols-2">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-zinc-500">Quick presets</p>
+            <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+              {cachePresets.map((preset) => (
+                <button
+                  type="button"
+                  data-cache-preset={preset.mb}
+                  class="rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm font-semibold text-zinc-200 transition-colors hover:border-accent-border hover:text-accent cursor-pointer"
+                >
+                  {preset.label}
+                  <span class="mt-0.5 block text-[10px] font-normal text-zinc-500">{preset.mb} MiB</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form id="cache-cap-form">
+            <label for="cache-cap-input" class="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              Custom limit
+            </label>
+            <div class="mt-3 flex flex-col gap-2 sm:flex-row">
+              <div class="relative flex-1">
+                <input
+                  id="cache-cap-input"
+                  type="number"
+                  min="64"
+                  max="1048576"
+                  step="1"
+                  required
+                  value={data.cache_cap_mb}
+                  class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 pr-14 text-sm text-zinc-100 tabular-nums focus:border-accent focus:outline-none"
+                />
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">MiB</span>
+              </div>
+              <button type="submit" class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 cursor-pointer">
+                Save cap
+              </button>
+            </div>
+            <p class="mt-2 text-xs leading-relaxed text-zinc-500">Choose 64 to 1,048,576 MiB. Presets use 1 GiB = 1,024 MiB.</p>
+          </form>
+        </div>
+      </div>
+    </section>
+  </div>
+</AdminLayout>
+
+<script>
+  const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
+
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-source]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const name = btn.dataset.toggleSource;
+      if (!name) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/admin/sources/${encodeURIComponent(name)}/toggle`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          toast(data.disabled ? 'Source paused' : 'Source resumed', 'success');
+          window.setTimeout(() => location.reload(), 400);
+        } else {
+          toast(data.error || 'Failed to update source', 'error');
+        }
+      } catch {
+        toast('Could not reach the server', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-scan-source]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const name = btn.dataset.scanSource;
+      if (!name) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/admin/sources/${encodeURIComponent(name)}/scan`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        toast(res.ok ? 'Scan queued' : data.error || 'Could not start scan', res.ok ? 'success' : 'error');
+      } catch {
+        toast('Could not reach the server', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  async function saveCacheCap(maxMb: number) {
+    if (!Number.isInteger(maxMb) || maxMb < 64 || maxMb > 1048576) {
+      toast('Cache cap must be between 64 and 1,048,576 MiB', 'error');
+      return;
+    }
+
+    const button = document.querySelector<HTMLButtonElement>('#cache-cap-form button[type="submit"]');
+    const originalLabel = button?.textContent ?? '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving…';
+    }
+    try {
+      const res = await fetch('/api/v1/admin/image-cache', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ max_mb: maxMb }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Invalid cache cap', 'error');
+        return;
+      }
+
+      const section = document.querySelector<HTMLElement>('[data-cache-section]');
+      const used = Number(section?.dataset.cacheUsed || 0);
+      const pct = maxMb > 0 ? Math.min(100, Math.round((used / maxMb) * 100)) : 0;
+      const input = document.getElementById('cache-cap-input') as HTMLInputElement | null;
+      if (input) input.value = String(maxMb);
+      const usedLabel = document.querySelector('[data-cache-used-label]');
+      const capLabel = document.querySelector('[data-cache-cap-label]');
+      const pctLabel = document.querySelector('[data-cache-percent-label]');
+      const bar = document.querySelector<HTMLElement>('[data-cache-bar]');
+      const progress = document.querySelector('[role="progressbar"]');
+      if (usedLabel) usedLabel.textContent = `${used} MiB`;
+      if (capLabel) capLabel.textContent = `${maxMb} MiB`;
+      if (pctLabel) pctLabel.textContent = `${pct}%`;
+      if (bar) bar.style.width = `${pct}%`;
+      if (progress) progress.setAttribute('aria-valuenow', String(pct));
+      toast('Cache cap updated', 'success');
+    } catch {
+      toast('Could not reach the server', 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+    }
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('[data-cache-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const maxMb = Number(btn.dataset.cachePreset);
+      const input = document.getElementById('cache-cap-input') as HTMLInputElement | null;
+      if (input) input.value = String(maxMb);
+      void saveCacheCap(maxMb);
+    });
+  });
+
+  document.getElementById('cache-cap-form')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = document.getElementById('cache-cap-input') as HTMLInputElement;
+    void saveCacheCap(Number(input.value));
+  });
+</script>

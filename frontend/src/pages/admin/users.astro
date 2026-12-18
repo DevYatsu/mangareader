@@ -1,0 +1,174 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+import { formatAbsoluteDate, relativeTime } from '../../lib/time';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+interface AdminUser {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  banned: boolean;
+  created_at: string;
+}
+
+const res = await apiFetch<{ users: AdminUser[]; self_id: number }>('/api/v1/admin/users', Astro.request);
+const users = res.data?.users ?? [];
+const selfId = res.data?.self_id ?? meta.user.id;
+---
+
+<AdminLayout title="Users" meta={meta} activeTab="users">
+  <div class="space-y-4">
+    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <p class="max-w-2xl text-xs leading-relaxed text-zinc-500">
+        Members have standard access, moderators can review reports, and admins can manage the whole site.
+      </p>
+      <span class="w-fit shrink-0 rounded-full bg-surface-elevated px-2.5 py-1 text-xs font-medium text-zinc-300 tabular-nums">
+        {users.length} users
+      </span>
+    </div>
+
+    {users.length === 0 ? (
+      <div class="rounded-xl border border-dashed border-white/10 bg-surface p-10 text-center text-sm text-zinc-400">
+        No users found.
+      </div>
+    ) : (
+      <div class="overflow-x-auto rounded-xl border border-white/[0.08] bg-surface">
+        <table class="min-w-full divide-y divide-white/[0.06] text-sm">
+          <thead>
+            <tr class="text-left text-xs text-zinc-500">
+              <th class="px-4 py-3 font-medium">User</th>
+              <th class="px-4 py-3 font-medium">Role</th>
+              <th class="px-4 py-3 font-medium">Status</th>
+              <th class="px-4 py-3 font-medium">Joined</th>
+              <th class="px-4 py-3 font-medium"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-white/[0.06]">
+            {users.map((u) => (
+              <tr>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-medium text-white">{u.name}</span>
+                    {u.id === selfId && <span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">You</span>}
+                  </div>
+                  <p class="mt-0.5 break-all text-xs text-zinc-500">
+                    {u.email} · User <span class="tabular-nums">#{u.id}</span>
+                  </p>
+                </td>
+                <td class="px-4 py-3">
+                  <select
+                    id={`user-role-${u.id}`}
+                    data-role-user={u.id}
+                    data-current-role={u.role}
+                    data-self={u.id === selfId ? '1' : '0'}
+                    disabled={u.id === selfId}
+                    aria-label={`Role for ${u.name}`}
+                    class="rounded-lg border border-white/10 bg-obsidian px-2.5 py-1.5 text-xs font-medium text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <option value="member" selected={u.role === 'member'}>Member</option>
+                    <option value="moderator" selected={u.role === 'moderator'}>Moderator</option>
+                    <option value="admin" selected={u.role === 'admin'}>Admin</option>
+                  </select>
+                  {u.id === selfId && (
+                    <p class="mt-1.5 text-xs text-zinc-500">You cannot change your own role.</p>
+                  )}
+                </td>
+                <td class="px-4 py-3">
+                  {u.banned ? (
+                    <span class="rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-300">Banned</span>
+                  ) : (
+                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">Active</span>
+                  )}
+                </td>
+                <td class="px-4 py-3 text-xs text-zinc-400">
+                  <time datetime={u.created_at} title={formatAbsoluteDate(u.created_at)}>
+                    {relativeTime(u.created_at)}
+                  </time>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  {u.id !== selfId && (
+                    <button
+                      type="button"
+                      data-ban-user={u.id}
+                      data-banned={u.banned ? '1' : '0'}
+                      class:list={[
+                        'rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 cursor-pointer',
+                        u.banned
+                          ? 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10'
+                          : 'border-red-500/30 text-red-300 hover:bg-red-500/10',
+                      ]}
+                    >
+                      {u.banned ? 'Unban' : 'Ban'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </div>
+</AdminLayout>
+
+<script>
+  const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
+
+  document.querySelectorAll<HTMLSelectElement>('[data-role-user]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const previous = sel.dataset.currentRole || sel.value;
+      const isSelf = sel.dataset.self === '1';
+      sel.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/admin/users/${sel.dataset.roleUser}/role`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: sel.value }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          sel.dataset.currentRole = sel.value;
+          toast('Role updated', 'success');
+        } else {
+          sel.value = previous;
+          toast(data.error || 'Failed to update role', 'error');
+        }
+      } catch {
+        sel.value = previous;
+        toast('Could not reach the server', 'error');
+      } finally {
+        sel.disabled = isSelf;
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-ban-user]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const banned = btn.dataset.banned !== '1';
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/admin/users/${btn.dataset.banUser}/ban`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ banned }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          toast(banned ? 'User banned' : 'User unbanned', 'success');
+          window.setTimeout(() => location.reload(), 400);
+        } else {
+          toast(data.error || 'Failed to update ban status', 'error');
+        }
+      } catch {
+        toast('Could not reach the server', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+</script>

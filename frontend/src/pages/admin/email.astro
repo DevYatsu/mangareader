@@ -1,0 +1,270 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+interface EmailConfig {
+  has_resend_key: boolean;
+  email_from: string;
+  allow_unverified: boolean;
+}
+const res = await apiFetch<EmailConfig>('/api/v1/admin/email', Astro.request);
+const cfg: EmailConfig = res.data ?? {
+  has_resend_key: false,
+  email_from: '',
+  allow_unverified: false,
+};
+---
+
+<AdminLayout title="Email & Sign-up" meta={meta} activeTab="email">
+  <form id="email-form" class="space-y-6">
+    <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
+      <div class="border-b border-white/[0.06] px-5 py-4">
+        <h2 class="text-sm font-semibold text-white">Email delivery</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">Configure the Resend account used for outgoing messages.</p>
+      </div>
+
+      <div class="divide-y divide-white/[0.06] px-5">
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <span class="block text-sm font-medium text-zinc-200">Resend API key</span>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">
+              Used to send account emails. The saved key is write-only and can never be viewed again.
+            </p>
+          </div>
+          <div>
+            {cfg.has_resend_key && (
+              <div id="e-key-locked">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-400">re_••••••••••••••••••••••••</span>
+                  <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">Saved · Hidden for security</span>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    id="e-replace-btn"
+                    class="rounded-lg border border-white/10 bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-accent-border hover:text-accent cursor-pointer"
+                  >
+                    Replace key
+                  </button>
+                  <button
+                    type="button"
+                    id="e-remove-btn"
+                    class="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/10 cursor-pointer"
+                  >
+                    Remove key
+                  </button>
+                </div>
+
+                <div id="e-remove-confirm" class="mt-3 hidden rounded-lg border border-red-500/20 bg-obsidian p-3">
+                  <p class="text-xs font-medium text-red-300">Remove the saved key? Outgoing email stops until a new key is saved.</p>
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      id="e-remove-yes"
+                      class="rounded-lg bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/30 cursor-pointer"
+                    >
+                      Yes, remove key
+                    </button>
+                    <button
+                      type="button"
+                      id="e-remove-cancel"
+                      class="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:bg-white/[0.04] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+
+                <p id="e-cleared-notice" class="mt-3 hidden rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  The saved key will be removed when you save changes.
+                  <button type="button" id="e-clear-undo" class="font-semibold underline cursor-pointer">Undo</button>
+                </p>
+              </div>
+            )}
+
+            <div id="e-key-wrap" class:list={[cfg.has_resend_key ? 'hidden' : '']}>
+              <input
+                id="e-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                data-lpignore="true"
+                placeholder="re_xxxxxxxxxxxxxxxxxxxxxxxx"
+                class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-accent focus:outline-none"
+              />
+              <div id="e-replace-cancel-wrap" class="mt-2 hidden">
+                <button type="button" id="e-replace-cancel" class="text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200 cursor-pointer">
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            <input id="e-clear" type="checkbox" class="hidden" tabindex="-1" aria-hidden="true" />
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="e-from" class="block text-sm font-medium text-zinc-200">From address</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">The name and email address recipients see in the From field.</p>
+          </div>
+          <div>
+            <input
+              id="e-from"
+              type="text"
+              value={cfg.email_from}
+              placeholder="MangaRead <noreply@yourdomain.com>"
+              class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
+      <div class="border-b border-white/[0.06] px-5 py-4">
+        <h2 class="text-sm font-semibold text-white">Sign-up verification</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">Choose whether new users must confirm their email address.</p>
+      </div>
+      <div class="grid gap-2 px-5 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+        <div>
+          <label for="e-unverified" class="block text-sm font-medium text-zinc-200">Allow sign-up without email verification</label>
+          <p class="mt-1 text-xs leading-relaxed text-zinc-500">Lets new accounts sign in immediately instead of waiting for a confirmation email.</p>
+        </div>
+        <div>
+          <input id="e-unverified" type="checkbox" checked={cfg.allow_unverified} class="h-4 w-4 accent-accent" />
+        </div>
+      </div>
+    </section>
+
+    <div class="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div>
+        <p class="text-sm font-medium text-zinc-200">Save changes before sending a test</p>
+        <p class="mt-0.5 text-xs leading-relaxed text-zinc-500">The test message is sent to your admin email address.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 cursor-pointer">
+          Save email settings
+        </button>
+        <button
+          id="e-test-btn"
+          type="button"
+          disabled={!cfg.has_resend_key}
+          class="rounded-lg border border-white/10 bg-surface-elevated px-4 py-2 text-sm font-semibold text-zinc-200 transition-colors hover:border-accent-border hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        >
+          Send test email
+        </button>
+      </div>
+    </div>
+  </form>
+</AdminLayout>
+
+<script>
+  const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
+
+  const keyInput = document.getElementById('e-key') as HTMLInputElement | null;
+  const clearInput = document.getElementById('e-clear') as HTMLInputElement | null;
+  const keyWrap = document.getElementById('e-key-wrap');
+  const lockedBlock = document.getElementById('e-key-locked');
+  const replaceCancelWrap = document.getElementById('e-replace-cancel-wrap');
+  const clearedNotice = document.getElementById('e-cleared-notice');
+  const removeConfirm = document.getElementById('e-remove-confirm');
+
+  document.getElementById('e-replace-btn')?.addEventListener('click', () => {
+    if (clearInput) clearInput.checked = false;
+    clearedNotice?.classList.add('hidden');
+    lockedBlock?.classList.add('hidden');
+    keyWrap?.classList.remove('hidden');
+    replaceCancelWrap?.classList.remove('hidden');
+    keyInput?.focus();
+  });
+
+  document.getElementById('e-replace-cancel')?.addEventListener('click', () => {
+    if (keyInput) keyInput.value = '';
+    keyWrap?.classList.add('hidden');
+    replaceCancelWrap?.classList.add('hidden');
+    lockedBlock?.classList.remove('hidden');
+  });
+
+  document.getElementById('e-remove-btn')?.addEventListener('click', () => {
+    removeConfirm?.classList.remove('hidden');
+  });
+
+  document.getElementById('e-remove-cancel')?.addEventListener('click', () => {
+    removeConfirm?.classList.add('hidden');
+  });
+
+  document.getElementById('e-remove-yes')?.addEventListener('click', () => {
+    if (clearInput) clearInput.checked = true;
+    removeConfirm?.classList.add('hidden');
+    clearedNotice?.classList.remove('hidden');
+  });
+
+  document.getElementById('e-clear-undo')?.addEventListener('click', () => {
+    if (clearInput) clearInput.checked = false;
+    clearedNotice?.classList.add('hidden');
+  });
+
+  document.getElementById('email-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = document.querySelector<HTMLButtonElement>('#email-form button[type="submit"]');
+    const originalLabel = button?.textContent ?? '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving…';
+    }
+    // Read the key, then clear it immediately so it never lingers in the DOM or bfcache.
+    const keyValue = keyInput?.value ?? '';
+    if (keyInput) keyInput.value = '';
+    try {
+      const res = await fetch('/api/v1/admin/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resend_api_key: keyValue,
+          clear_key: Boolean(clearInput?.checked),
+          email_from: (document.getElementById('e-from') as HTMLInputElement).value,
+          allow_unverified: (document.getElementById('e-unverified') as HTMLInputElement).checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast('Email settings saved', 'success');
+        window.setTimeout(() => location.reload(), 400);
+      } else {
+        toast(data.error || 'Failed to save email settings', 'error');
+      }
+    } catch {
+      toast('Could not reach the server', 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+    }
+  });
+
+  document.getElementById('e-test-btn')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    const originalLabel = button.textContent ?? '';
+    button.disabled = true;
+    button.textContent = 'Sending…';
+    try {
+      const res = await fetch('/api/v1/admin/email/test', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      toast(
+        res.ok ? `Test email sent to ${data.to}` : data.error || 'Failed to send test email',
+        res.ok ? 'success' : 'error',
+      );
+    } catch {
+      toast('Could not reach the server', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
+  });
+</script>

@@ -1,0 +1,975 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import MangaEmptyArt from '../../components/MangaEmptyArt.astro';
+import MangaPageFlipLoader from '../../components/MangaPageFlipLoader.astro';
+import { apiFetch, fetchMeta, type SeriesDetailResponse } from '../../lib/api';
+import { formatChapter } from '../../lib/time';
+import { resolveLocale, getMessages } from '../../i18n';
+
+const { id } = Astro.params;
+const [meta, detailRes] = await Promise.all([
+  fetchMeta(Astro.request),
+  apiFetch<SeriesDetailResponse>(`/api/v1/series/${id}`, Astro.request),
+]);
+
+if (!detailRes.ok || !detailRes.data) {
+  Astro.response.status = 404;
+}
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+const series = detailRes.data;
+const latestChapter = series?.chapters?.[0] ?? null;
+const shelves = [
+  { key: 'reading', label: t.shelves.reading },
+  { key: 'plan', label: t.shelves.plan },
+  { key: 'completed', label: t.shelves.completed },
+  { key: 'on_hold', label: t.shelves.on_hold },
+  { key: 'dropped', label: t.shelves.dropped },
+];
+
+// Chapter range tabs: generate ranges of 50 when > 40 chapters
+const CHAPTER_RANGE_SIZE = 50;
+const chapterRanges: { label: string; start: number; end: number }[] = [];
+if (series && series.chapter_count > 40) {
+  const total = series.chapter_count;
+  for (let start = 1; start <= total; start += CHAPTER_RANGE_SIZE) {
+    const end = Math.min(start + CHAPTER_RANGE_SIZE - 1, total);
+    chapterRanges.push({ label: `${start}–${end}`, start, end });
+  }
+}
+---
+
+<BaseLayout
+  title={series ? series.title : t.series.notFoundTitle}
+  meta={meta}
+  activeNav="series"
+  description={series?.description || meta.tagline || meta.site_title}
+  ogImage={series?.cover_url}
+  fullBleed={Boolean(series)}
+  centered={!series}
+>
+  {!series ? (
+    <div class="mx-auto w-full max-w-md text-center">
+      <div class="rounded-2xl border border-white/[0.08] bg-surface p-10">
+        <h1 class="font-display text-2xl font-bold text-white">{t.series.notFoundTitle}</h1>
+        <p class="mt-2 text-sm text-zinc-400">
+          {t.series.notFoundDesc}
+        </p>
+        <a
+          href="/series"
+          class="mt-6 inline-flex rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+        >
+          {t.series.backToBrowse}
+        </a>
+      </div>
+    </div>
+  ) : (
+    <>
+      <!-- Atmospheric Full-Bleed Hero -->
+      <section class="relative isolate overflow-hidden border-b border-white/[0.06]">
+        {series.cover_url && (
+          <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+            <img
+              src={series.cover_url}
+              alt=""
+              class="h-full w-full scale-110 object-cover opacity-25 blur-3xl saturate-150"
+            />
+            <div class="absolute inset-0 bg-gradient-to-t from-obsidian via-obsidian/85 to-obsidian/55" />
+            <div class="absolute inset-0 bg-obsidian/20 backdrop-blur-2xl" />
+          </div>
+        )}
+        <div class="manga-screentone-subtle pointer-events-none absolute inset-0 opacity-45" aria-hidden="true" />
+
+        <div class="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+          <!-- Breadcrumb -->
+          <nav class="mb-6 flex items-center gap-2 text-xs font-medium text-zinc-400" aria-label="Breadcrumb">
+            <a href="/" class="transition hover:text-white">{t.footer.home}</a>
+            <span class="text-zinc-600">/</span>
+            <a href="/series" class="transition hover:text-white">{t.nav.browse}</a>
+            <span class="text-zinc-600">/</span>
+            <span class="truncate text-zinc-200">{series.title}</span>
+          </nav>
+
+          {series.hidden && (
+            <div class="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              {t.series.hiddenBanner}
+            </div>
+          )}
+
+          <div class="flex flex-col gap-8 md:flex-row md:items-start">
+            <!-- Cover Poster -->
+            <div class="w-44 shrink-0 sm:w-52 md:w-60">
+              <div class="koma-frame relative aspect-[2/3] overflow-hidden rounded-2xl bg-surface shadow-2xl shadow-black/60 ring-1 ring-white/10">
+                {series.cover_url ? (
+                  <img
+                    src={series.cover_url}
+                    alt={series.title}
+                    width="240"
+                    height="360"
+                    loading="eager"
+                    fetchpriority="high"
+                    class="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div class="flex h-full w-full items-center justify-center font-display text-6xl font-bold text-zinc-700">
+                    {series.title.charAt(0).toUpperCase()}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <!-- Metadata & Actions -->
+            <div class="min-w-0 flex-1 space-y-6">
+              <!-- Title -->
+              <h1 class="font-display text-3xl font-bold leading-[1.08] tracking-tight text-white sm:text-4xl lg:text-5xl">
+                {series.title}
+              </h1>
+
+              <!-- Key Facts Row: author, chapter count, progress -->
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+                {series.author && (
+                  <div class="flex items-center gap-2">
+                    <svg class="h-4 w-4 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span class="text-sm font-medium text-zinc-300">{series.author}</span>
+                  </div>
+                )}
+                <div class="flex items-center gap-2">
+                  <svg class="h-4 w-4 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                  </svg>
+                  <span class="font-display text-sm font-semibold text-accent tabular-nums">
+                    {series.chapter_count} {series.chapter_count === 1 ? t.series.chapterSingular : t.series.chapterPlural}
+                  </span>
+                </div>
+                {latestChapter && (
+                  <div class="flex items-center gap-2">
+                    <svg class="h-4 w-4 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10" />
+                      <polyline points="12 6 12 12 16 14" />
+                    </svg>
+                    <span class="text-sm text-zinc-400">
+                      {t.reader.latestChapter} {formatChapter(latestChapter.number)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <!-- Reading Progress Bar -->
+              <div
+                id="reading-progress"
+                class="max-w-md rounded-xl border border-white/10 bg-obsidian/45 px-4 py-3"
+                data-series-id={series.id}
+                data-total-chapters={series.chapter_count}
+              >
+                <div class="flex items-center justify-between gap-3 text-xs">
+                  <span class="font-medium text-zinc-500">Progress</span>
+                  <span id="reading-progress-label" class="font-display font-semibold text-zinc-200 tabular-nums" aria-live="polite">
+                    0 / {series.chapter_count} read
+                  </span>
+                </div>
+                <div
+                  class="mt-2 h-2 overflow-hidden rounded-full bg-white/10"
+                  role="progressbar"
+                  aria-label="Reading progress"
+                  aria-valuemin={0}
+                  aria-valuemax={series.chapter_count}
+                  aria-valuenow={0}
+                >
+                  <div id="reading-progress-bar" class="h-full w-0 rounded-full bg-accent transition-[width] duration-300" />
+                </div>
+              </div>
+
+              <!-- Expandable Synopsis -->
+              {series.description && (
+                <div class="max-w-3xl">
+                  <p id="series-synopsis" class="line-clamp-4 text-sm leading-relaxed text-zinc-300/90 sm:text-base">
+                    {series.description}
+                  </p>
+                  <button
+                    id="synopsis-toggle"
+                    type="button"
+                    class="mt-2 hidden items-center gap-1 text-xs font-semibold text-accent transition hover:text-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    aria-expanded="false"
+                    aria-controls="series-synopsis"
+                  >
+                    <span id="synopsis-toggle-label">Read more</span>
+                    <svg class="h-3.5 w-3.5 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                </div>
+              )}
+
+              <!-- Action Row -->
+              <div class="flex flex-wrap items-center gap-3 pt-2">
+                {series.first_chapter && (
+                  <a
+                    id="start-reading-btn"
+                    href={`/read/${series.first_chapter.manga_id}/${series.first_chapter.chapter_id}`}
+                    class="inline-flex items-center gap-2.5 rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-accent-fg shadow-lg shadow-black/20 transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98]"
+                  >
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M8 5.14v14l11-7-11-7z" />
+                    </svg>
+                    <span>{t.series.startReading}</span>
+                  </a>
+                )}
+
+                {latestChapter && (
+                  <a
+                    href={`/read/${latestChapter.manga_id}/${latestChapter.chapter_id}`}
+                    class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-3 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/[0.09] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <svg class="h-4 w-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M12 5v14m-7-7 7 7 7-7" />
+                    </svg>
+                    <span>{t.reader.latestChapter} {formatChapter(latestChapter.number)}</span>
+                  </a>
+                )}
+
+                {meta.user ? (
+                  <div class="inline-flex items-center gap-2">
+                    <select
+                      id="shelf-select"
+                      data-series-id={series.id}
+                      aria-label={t.series.addToLibrary}
+                      class="cursor-pointer rounded-xl border border-white/10 bg-surface px-4 py-3 text-sm font-medium text-zinc-100 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    >
+                      <option value="" selected={!series.current_shelf} disabled>
+                        {t.series.addToLibrary}
+                      </option>
+                      {shelves.map((sh) => (
+                        <option value={sh.key} selected={series.current_shelf === sh.key}>
+                          {sh.label}
+                        </option>
+                      ))}
+                      {series.current_shelf && (
+                        <option value="remove">{t.series.removeFromLibrary}</option>
+                      )}
+                    </select>
+                  </div>
+                ) : (
+                  <button
+                    id="visitor-bookmark-btn"
+                    type="button"
+                    data-series-id={series.id}
+                    data-bookmark={t.series.bookmark}
+                    data-bookmarked={t.series.bookmarked}
+                    class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-3 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/[0.09] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                    </svg>
+                    <span id="visitor-bookmark-label">{t.series.bookmark}</span>
+                  </button>
+                )}
+
+                {meta.user?.role === 'admin' && (
+                  <button
+                    id="admin-rescan-btn"
+                    type="button"
+                    data-manga-id={series.primary_manga_id}
+                    class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-zinc-900/80 px-4 py-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    {t.series.refreshChapters}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Chapters Section -->
+      <section class="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div class="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-center gap-3">
+            <h2 class="font-display text-2xl font-bold tracking-tight text-white">{t.series.chaptersHeading}</h2>
+            <span class="rounded-lg bg-white/[0.06] px-2.5 py-0.5 font-display text-xs font-semibold text-zinc-300 tabular-nums">
+              {series.chapter_count}
+            </span>
+          </div>
+
+          {series.chapters.length > 0 && (
+            <div class="flex flex-col gap-3 xl:flex-row xl:items-center">
+              <!-- Filter Pills -->
+              <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter chapters">
+                <button
+                  type="button"
+                  class="chapter-filter-pill rounded-lg border border-accent-border bg-accent px-3 py-2 text-xs font-semibold text-accent-fg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  data-filter="all"
+                  aria-pressed="true"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  class="chapter-filter-pill rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs font-semibold text-zinc-400 transition hover:border-white/20 hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  data-filter="unread"
+                  aria-pressed="false"
+                >
+                  Unread
+                </button>
+                <button
+                  type="button"
+                  class="chapter-filter-pill rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs font-semibold text-zinc-400 transition hover:border-white/20 hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  data-filter="in-progress"
+                  aria-pressed="false"
+                >
+                  In Progress
+                </button>
+              </div>
+
+              <!-- Quick Jump + Sort -->
+              <div class="flex items-center gap-2.5">
+                <div class="relative">
+                  <input
+                    id="chapter-filter-input"
+                    type="text"
+                    inputmode="numeric"
+                    pattern="[0-9]*"
+                    placeholder={t.series.jumpToChapter}
+                    aria-label={t.series.jumpToChapter}
+                    class="w-40 rounded-xl border border-white/10 bg-surface px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                  />
+                  <div
+                    id="chapter-jump-hint"
+                    class="pointer-events-none absolute -bottom-5 left-0 hidden text-[10px] text-zinc-500"
+                  >
+                    Press Enter to jump
+                  </div>
+                </div>
+                <button
+                  id="chapter-sort-btn"
+                  type="button"
+                  data-order="desc"
+                  data-order-label={t.series.order}
+                  aria-label={`${t.series.order}: Newest`}
+                  class="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface px-3.5 py-2 text-xs font-semibold text-zinc-300 transition hover:border-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                >
+                  <span id="chapter-sort-label">Newest</span>
+                  <svg id="chapter-sort-direction" class="h-3.5 w-3.5 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 5v14m-7-7 7 7 7-7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <!-- Chapter Range Tabs (only when > 40 chapters) -->
+        {chapterRanges.length > 0 && (
+          <div class="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Chapter ranges">
+            <button
+              type="button"
+              class="chapter-range-pill rounded-lg border border-accent-border bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              data-range-start="0"
+              data-range-end="99999"
+              aria-pressed="true"
+            >
+              All
+            </button>
+            {chapterRanges.map((range) => (
+              <button
+                type="button"
+                class="chapter-range-pill rounded-lg border border-white/10 bg-surface px-3 py-1.5 text-xs font-semibold text-zinc-400 transition hover:border-white/20 hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-range-start={range.start}
+                data-range-end={range.end}
+                aria-pressed="false"
+              >
+                {range.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!series.fresh && series.chapters.length === 0 ? (
+          <div class="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-surface py-14 text-center">
+            <MangaPageFlipLoader label={t.series.fetchingChapters} />
+            <p class="text-xs text-zinc-500">{t.series.autoRefreshHint}</p>
+          </div>
+        ) : series.chapters.length === 0 ? (
+          <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 py-14 text-center text-sm text-zinc-500">
+            <MangaEmptyArt variant="chapter" />
+            <p>{t.series.noChaptersSoon}</p>
+          </div>
+        ) : (
+          <ul
+            id="chapter-list"
+            data-series-id={series.id}
+            data-resume-prefix={t.series.resumePage}
+            data-continue-prefix={t.series.continueCh}
+            data-chapter-singular={t.series.chapterSingular}
+            class="grid grid-cols-1 md:grid-cols-2 gap-2.5"
+          >
+            {series.chapters.map((ch) => (
+              <li
+                class="chapter-row group relative overflow-hidden rounded-xl border border-white/[0.07] bg-surface transition-colors hover:border-white/20 hover:bg-surface-elevated"
+                data-chapter-id={ch.chapter_id}
+                data-chapter-num={formatChapter(ch.number)}
+                data-status="unread"
+              >
+                <a
+                  href={`/read/${ch.manga_id}/${ch.chapter_id}`}
+                  class="flex min-h-[68px] items-center justify-between gap-3 px-4 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                >
+                  <div class="flex min-w-0 items-center gap-3">
+                    <span class="chapter-dot h-2 w-2 shrink-0 rounded-full bg-accent transition-colors" aria-hidden="true" />
+                    <div class="min-w-0">
+                      <span class="chapter-label block truncate font-display text-sm font-semibold text-white tabular-nums transition-colors group-hover:text-accent">
+                        {t.series.chapterSingular} {formatChapter(ch.number)}
+                      </span>
+                      <span class="chapter-resume mt-1 hidden w-fit rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent tabular-nums" />
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <span class="chapter-finished hidden text-zinc-400" aria-label="Finished">
+                      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" />
+                      </svg>
+                    </span>
+                    <svg
+                      class="chapter-arrow h-4 w-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-accent"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14m-7-7 7 7-7 7" />
+                    </svg>
+                  </div>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <!-- Series Comments Section (lazy-loaded) -->
+      <section
+        id="series-comments-section"
+        data-series-id={series.id}
+        data-logged-in={meta.user ? '1' : '0'}
+        class="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8"
+      >
+        <div class="rounded-2xl border border-white/[0.08] bg-surface p-6 sm:p-8">
+          <div class="mb-6 flex items-center justify-between">
+            <h2 class="font-display text-2xl font-bold tracking-tight text-white">
+              Discussion
+              <span
+                id="series-comments-count"
+                class="ml-2 rounded-lg bg-white/[0.06] px-2.5 py-0.5 font-display text-sm font-semibold text-zinc-300 tabular-nums"
+              >
+                –
+              </span>
+            </h2>
+          </div>
+
+          <!-- Comment Composer (logged in) or Sign-in Prompt -->
+          {meta.user ? (
+            <form id="series-comment-form" class="mb-6 space-y-3">
+              <textarea
+                id="series-comment-body"
+                rows="3"
+                required
+                maxlength="2000"
+                placeholder="Share your thoughts on this series..."
+                class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+              <div class="flex items-center justify-between">
+                <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
+                  <input
+                    id="series-comment-spoiler"
+                    type="checkbox"
+                    class="rounded border-white/20 bg-surface accent-accent"
+                  />
+                  Contains spoilers
+                </label>
+                <button
+                  type="submit"
+                  class="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
+                >
+                  Post Comment
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p class="mb-6 rounded-xl border border-white/[0.06] bg-obsidian/60 px-4 py-3 text-xs text-zinc-400">
+              <a href="/login" class="font-semibold text-accent hover:text-accent-hover">Sign in</a> to join the series discussion.
+            </p>
+          )}
+
+          <p id="series-comments-status" class="text-xs text-zinc-500" />
+          <ol id="series-comments-list" class="divide-y divide-white/[0.06]" />
+          <div id="series-comments-load-more-wrap" class="mt-4 hidden">
+            <button
+              id="series-comments-load-more"
+              type="button"
+              class="w-full rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-semibold text-zinc-300 transition hover:border-white/20 hover:text-white cursor-pointer"
+            >
+              Load more
+            </button>
+          </div>
+        </div>
+      </section>
+    </>
+  )}
+</BaseLayout>
+
+<script>
+  import { formatAbsoluteDate, relativeTime } from '../../lib/time';
+
+  const list = document.getElementById('chapter-list');
+  const progress = document.getElementById('reading-progress');
+  const seriesId = list?.getAttribute('data-series-id') || progress?.getAttribute('data-series-id');
+  const toast = (msg: string, tone: 'success' | 'error' | 'info' = 'info') =>
+    (window as any).showToast?.(msg, tone);
+
+  type ChapterProgress = { status: string; page?: number; updated?: string };
+  let state: Record<string, ChapterProgress> = {};
+  if (seriesId) {
+    try {
+      state = JSON.parse(localStorage.getItem('mangaread_read_' + seriesId) || '{}');
+    } catch { /* ignore */ }
+  }
+
+  // Apply localStorage read statuses and hydrate the hero progress.
+  let latestStarted: { href: string; num: string; updated: string } | null = null;
+  let finishedCount = 0;
+  if (list && seriesId) {
+    const resumePrefix = list.getAttribute('data-resume-prefix') || 'Resume p.';
+    list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]').forEach((li) => {
+      const cid = li.getAttribute('data-chapter-id');
+      const info = cid ? state['ch_' + cid] : null;
+      const dot = li.querySelector('.chapter-dot');
+      const label = li.querySelector('.chapter-label');
+      const resume = li.querySelector('.chapter-resume');
+      const finished = li.querySelector('.chapter-finished');
+
+      if (info?.status === 'started') {
+        li.setAttribute('data-status', 'in-progress');
+        li.classList.add('border-accent-border', 'bg-accent-soft', 'ring-1', 'ring-accent-border');
+        if (resume && typeof info.page === 'number') {
+          resume.textContent = `${resumePrefix} ${info.page}`;
+          resume.classList.remove('hidden');
+        }
+        const anchor = li.querySelector<HTMLAnchorElement>('a');
+        const num = li.getAttribute('data-chapter-num') || '';
+        const updated = info.updated || '';
+        if (anchor && (!latestStarted || updated >= latestStarted.updated)) {
+          latestStarted = { href: anchor.href, num, updated };
+        }
+      } else if (info?.status === 'finished') {
+        finishedCount += 1;
+        li.setAttribute('data-status', 'finished');
+        li.classList.add('bg-surface/60');
+        dot?.classList.remove('bg-accent');
+        dot?.classList.add('bg-zinc-600');
+        label?.classList.remove('text-white');
+        label?.classList.add('text-zinc-500');
+        finished?.classList.remove('hidden');
+      }
+    });
+  } else if (seriesId) {
+    finishedCount = Object.values(state).filter((info) => info.status === 'finished').length;
+  }
+
+  if (progress) {
+    const total = Number(progress.getAttribute('data-total-chapters') || 0);
+    const read = Math.min(finishedCount, total);
+    const percent = total > 0 ? Math.min(100, Math.round((read / total) * 100)) : 0;
+    const progressLabel = document.getElementById('reading-progress-label');
+    const progressBar = document.getElementById('reading-progress-bar');
+    const progressTrack = progress.querySelector('[role="progressbar"]');
+    if (progressLabel) progressLabel.textContent = `${read} / ${total} read`;
+    if (progressBar) progressBar.style.width = `${percent}%`;
+    progressTrack?.setAttribute('aria-valuenow', String(read));
+    progressTrack?.setAttribute('aria-valuetext', `${read} / ${total} read`);
+  }
+
+  // Upgrade primary CTA from "Start Reading" to "Continue Ch. X" if in progress.
+  const startBtn = document.getElementById('start-reading-btn') as HTMLAnchorElement | null;
+  if (startBtn && latestStarted) {
+    const target = latestStarted as { href: string; num: string };
+    startBtn.href = target.href;
+    const span = startBtn.querySelector('span');
+    if (span) span.textContent = `${list?.getAttribute('data-continue-prefix') || 'Continue Ch.'} ${target.num}`;
+  }
+
+  // Expand long synopses only when the clamped text actually overflows.
+  const synopsis = document.getElementById('series-synopsis');
+  const synopsisToggle = document.getElementById('synopsis-toggle');
+  const synopsisToggleLabel = document.getElementById('synopsis-toggle-label');
+  const synopsisToggleIcon = synopsisToggle?.querySelector('svg');
+  if (synopsis && synopsisToggle && synopsisToggleLabel) {
+    const syncSynopsisToggle = () => {
+      const expanded = synopsisToggle.getAttribute('aria-expanded') === 'true';
+      synopsisToggle.classList.toggle('hidden', !expanded && synopsis.scrollHeight <= synopsis.clientHeight + 1);
+      synopsisToggle.classList.toggle('inline-flex', expanded || synopsis.scrollHeight > synopsis.clientHeight + 1);
+    };
+    syncSynopsisToggle();
+    synopsisToggle.addEventListener('click', () => {
+      const expanded = synopsisToggle.getAttribute('aria-expanded') === 'true';
+      const nextExpanded = !expanded;
+      synopsis.classList.toggle('line-clamp-4', !nextExpanded);
+      synopsisToggle.setAttribute('aria-expanded', String(nextExpanded));
+      synopsisToggleLabel.textContent = nextExpanded ? 'Show less' : 'Read more';
+      synopsisToggleIcon?.classList.toggle('rotate-180', nextExpanded);
+      syncSynopsisToggle();
+    });
+    window.addEventListener('resize', syncSynopsisToggle);
+  }
+
+  // Chapter filtering: search, status pills, range tabs, numeric sort.
+  const filterInput = document.getElementById('chapter-filter-input') as HTMLInputElement | null;
+  const jumpHint = document.getElementById('chapter-jump-hint');
+  const filterPills = Array.from(document.querySelectorAll<HTMLButtonElement>('.chapter-filter-pill'));
+  const rangePills = Array.from(document.querySelectorAll<HTMLButtonElement>('.chapter-range-pill'));
+  let activeFilter = 'all';
+  let activeRangeStart = 0;
+  let activeRangeEnd = 99999;
+
+  const applyChapterFilters = () => {
+    if (!list) return;
+    const needle = filterInput?.value.trim().toLowerCase() || '';
+    list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]').forEach((li) => {
+      const num = Number(li.getAttribute('data-chapter-num')) || 0;
+      const numStr = (li.getAttribute('data-chapter-num') || '').toLowerCase();
+      const status = li.getAttribute('data-status') || 'unread';
+      const matchesQuery = !needle || numStr.includes(needle);
+      const matchesFilter = activeFilter === 'all' ||
+        (activeFilter === 'unread' ? status === 'unread' : status === 'in-progress');
+      const matchesRange = num >= activeRangeStart && num <= activeRangeEnd;
+      li.classList.toggle('hidden', !(matchesQuery && matchesFilter && matchesRange));
+    });
+  };
+
+  filterInput?.addEventListener('input', () => {
+    applyChapterFilters();
+    // Show jump hint when input has a valid number
+    const val = filterInput.value.trim();
+    if (jumpHint) {
+      jumpHint.classList.toggle('hidden', !/^\d+(\.\d+)?$/.test(val));
+    }
+  });
+
+  // Quick Jump: pressing Enter navigates directly to the chapter
+  filterInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const val = filterInput.value.trim();
+      if (!val) return;
+      const targetNum = Number(val);
+      if (!list || Number.isNaN(targetNum)) return;
+      const targetLi = Array.from(list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]')).find(
+        (li) => Number(li.getAttribute('data-chapter-num')) === targetNum
+      );
+      const anchor = targetLi?.querySelector<HTMLAnchorElement>('a');
+      if (anchor) {
+        window.location.href = anchor.href;
+      } else {
+        toast(`Chapter ${val} not found`, 'error');
+      }
+    }
+  });
+
+  filterPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      activeFilter = pill.getAttribute('data-filter') || 'all';
+      filterPills.forEach((candidate) => {
+        const active = candidate === pill;
+        candidate.setAttribute('aria-pressed', String(active));
+        candidate.classList.toggle('border-accent-border', active);
+        candidate.classList.toggle('bg-accent', active);
+        candidate.classList.toggle('text-accent-fg', active);
+        candidate.classList.toggle('border-white/10', !active);
+        candidate.classList.toggle('bg-surface', !active);
+        candidate.classList.toggle('text-zinc-400', !active);
+      });
+      applyChapterFilters();
+    });
+  });
+
+  rangePills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      activeRangeStart = Number(pill.getAttribute('data-range-start')) || 0;
+      activeRangeEnd = Number(pill.getAttribute('data-range-end')) || 99999;
+      rangePills.forEach((candidate) => {
+        const active = candidate === pill;
+        candidate.setAttribute('aria-pressed', String(active));
+        candidate.classList.toggle('border-accent-border', active);
+        candidate.classList.toggle('bg-accent', active);
+        candidate.classList.toggle('text-accent-fg', active);
+        candidate.classList.toggle('border-white/10', !active);
+        candidate.classList.toggle('bg-surface', !active);
+        candidate.classList.toggle('text-zinc-400', !active);
+      });
+      applyChapterFilters();
+    });
+  });
+
+  const sortBtn = document.getElementById('chapter-sort-btn');
+  const sortLabel = document.getElementById('chapter-sort-label');
+  const sortDirection = document.getElementById('chapter-sort-direction');
+  let chapterOrder = sortBtn?.getAttribute('data-order') || 'desc';
+  const updateSortControl = () => {
+    const newest = chapterOrder === 'desc';
+    if (sortBtn) {
+      sortBtn.setAttribute('data-order', chapterOrder);
+      sortBtn.setAttribute('aria-label', `${sortBtn.getAttribute('data-order-label') || 'Order'}: ${newest ? 'Newest' : 'Oldest'}`);
+    }
+    if (sortLabel) sortLabel.textContent = newest ? 'Newest' : 'Oldest';
+    sortDirection?.classList.toggle('rotate-180', !newest);
+  };
+  sortBtn?.addEventListener('click', () => {
+    chapterOrder = chapterOrder === 'desc' ? 'asc' : 'desc';
+    if (list) {
+      const items = Array.from(list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]'));
+      items.sort((a, b) => {
+        const aNumber = Number(a.getAttribute('data-chapter-num')) || 0;
+        const bNumber = Number(b.getAttribute('data-chapter-num')) || 0;
+        return chapterOrder === 'desc' ? bNumber - aNumber : aNumber - bNumber;
+      });
+      items.forEach((item) => list.appendChild(item));
+    }
+    updateSortControl();
+  });
+  updateSortControl();
+
+  // Member shelf selector
+  const shelfSelect = document.getElementById('shelf-select') as HTMLSelectElement | null;
+  if (shelfSelect) {
+    shelfSelect.addEventListener('change', async () => {
+      const sid = shelfSelect.getAttribute('data-series-id');
+      const shelf = shelfSelect.value;
+      if (!sid || !shelf) return;
+      const res = await fetch(`/api/v1/library/${sid}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shelf }),
+      });
+      if (res.ok) {
+        toast(shelf === 'remove' ? 'Removed from library' : 'Library shelf updated', 'success');
+      } else {
+        toast('Could not update library shelf', 'error');
+      }
+    });
+  }
+
+  // Visitor localStorage bookmark toggle
+  const bookmarkBtn = document.getElementById('visitor-bookmark-btn');
+  const bookmarkLabel = document.getElementById('visitor-bookmark-label');
+  if (bookmarkBtn && bookmarkLabel) {
+    const bookmarkText = bookmarkBtn.getAttribute('data-bookmark') || 'Bookmark';
+    const bookmarkedText = bookmarkBtn.getAttribute('data-bookmarked') || 'Bookmarked';
+    const sid = Number(bookmarkBtn.getAttribute('data-series-id'));
+    const getBookmarks = (): number[] => {
+      try {
+        return JSON.parse(localStorage.getItem('mangaread_bookmarks') || '[]');
+      } catch {
+        return [];
+      }
+    };
+    const renderBookmark = () => {
+      const marked = getBookmarks().includes(sid);
+      bookmarkLabel.textContent = marked ? bookmarkedText : bookmarkText;
+      bookmarkBtn.classList.toggle('border-accent-border', marked);
+      bookmarkBtn.classList.toggle('bg-accent-soft', marked);
+      bookmarkBtn.classList.toggle('text-accent', marked);
+    };
+    renderBookmark();
+    bookmarkBtn.addEventListener('click', () => {
+      const ids = getBookmarks();
+      const idx = ids.indexOf(sid);
+      if (idx >= 0) ids.splice(idx, 1);
+      else ids.push(sid);
+      localStorage.setItem('mangaread_bookmarks', JSON.stringify(ids));
+      renderBookmark();
+      toast(idx >= 0 ? 'Bookmark removed' : 'Series bookmarked', 'success');
+    });
+  }
+
+  // Admin refresh chapters
+  const rescanBtn = document.getElementById('admin-rescan-btn') as HTMLButtonElement | null;
+  if (rescanBtn) {
+    rescanBtn.addEventListener('click', async () => {
+      const mid = rescanBtn.getAttribute('data-manga-id');
+      rescanBtn.disabled = true;
+      rescanBtn.textContent = 'Syncing...';
+      const res = await fetch(`/api/sync-manga/${mid}`, { method: 'POST' });
+      if (res.ok) {
+        toast('Sync started — refreshing shortly', 'success');
+        setTimeout(() => location.reload(), 4500);
+      } else {
+        toast('Failed to start sync', 'error');
+        rescanBtn.disabled = false;
+        rescanBtn.textContent = 'Refresh Chapters';
+      }
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // Series Comments: lazy-loaded via IntersectionObserver
+  // ─────────────────────────────────────────────────────────
+  const commentsSection = document.getElementById('series-comments-section');
+  const commentsList = document.getElementById('series-comments-list');
+  const commentsStatus = document.getElementById('series-comments-status');
+  const commentsCount = document.getElementById('series-comments-count');
+  const loadMoreWrap = document.getElementById('series-comments-load-more-wrap');
+  const loadMoreBtn = document.getElementById('series-comments-load-more');
+  const commentForm = document.getElementById('series-comment-form') as HTMLFormElement | null;
+  const commentBody = document.getElementById('series-comment-body') as HTMLTextAreaElement | null;
+  const commentSpoiler = document.getElementById('series-comment-spoiler') as HTMLInputElement | null;
+
+  let nextBefore: number | null = null;
+  let commentsLoaded = false;
+
+  function escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderComment(c: any, depth = 0): string {
+    const initial = (c.author || '?').trim().charAt(0).toUpperCase();
+    const badge = c.chapter_number > 0
+      ? `<span class="rounded-md bg-accent-soft px-1.5 py-0.5 font-display text-[10px] font-semibold text-accent tabular-nums">Ch. ${escapeHtml(String(c.chapter_number))}</span>`
+      : `<span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-display text-[10px] font-semibold text-zinc-400">Series</span>`;
+    const rawDate = c.created_at || '';
+    const dateHtml = rawDate
+      ? `<time class="text-zinc-500" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
+      : '';
+    const edited = c.edited ? `<span class="text-[10px] text-zinc-600">(edited)</span>` : '';
+    const hidden = c.hidden ? `<span class="text-[10px] text-amber-500">(hidden)</span>` : '';
+    const bodyHtml = c.spoiler
+      ? `<div class="relative mt-1.5"><p class="text-sm text-zinc-300 blur-sm select-none transition" data-spoiler-text>${escapeHtml(c.body)}</p><button type="button" data-reveal-spoiler class="mt-1 text-xs font-semibold text-accent hover:text-accent-hover cursor-pointer">Reveal spoiler</button></div>`
+      : `<p class="mt-1.5 whitespace-pre-wrap text-sm text-zinc-300">${escapeHtml(c.body)}</p>`;
+    const replies = (c.replies || []).map((r: any) => renderComment(r, depth + 1)).join('');
+    const indent = depth > 0 ? 'ml-6 border-l-2 border-white/[0.06] pl-4' : '';
+    return `
+      <li class="py-4 ${indent}" data-comment-id="${c.id}">
+        <div class="flex items-start gap-3">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-display text-xs font-bold text-accent">${escapeHtml(initial)}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="font-display font-semibold text-white">${escapeHtml(c.author || 'Reader')}</span>
+              ${badge}
+              ${dateHtml}
+              ${edited}${hidden}
+            </div>
+            ${bodyHtml}
+          </div>
+        </div>
+        ${replies ? `<ol class="mt-2">${replies}</ol>` : ''}
+      </li>
+    `;
+  }
+
+  async function loadComments(append = false) {
+    if (!commentsSection || !commentsList) return;
+    const sid = commentsSection.getAttribute('data-series-id');
+    if (!sid) return;
+    if (commentsStatus) commentsStatus.textContent = 'Loading comments...';
+    try {
+      const url = nextBefore && append
+        ? `/api/comments?series=${sid}&before=${nextBefore}`
+        : `/api/comments?series=${sid}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        if (commentsStatus) commentsStatus.textContent = '';
+        return;
+      }
+      const payload = await res.json();
+      const items = payload.comments || [];
+      nextBefore = payload.next_before || null;
+      if (commentsCount && typeof payload.count === 'number') {
+        commentsCount.textContent = String(payload.count);
+      }
+      if (commentsStatus) commentsStatus.textContent = '';
+      if (!append && items.length === 0) {
+        commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-500">No comments yet. Be the first to discuss!</li>`;
+      } else if (items.length > 0) {
+        const html = items.map((c: any) => renderComment(c)).join('');
+        if (append) {
+          commentsList.insertAdjacentHTML('beforeend', html);
+        } else {
+          commentsList.innerHTML = html;
+        }
+      }
+      // Re-bind spoiler reveal buttons
+      commentsList.querySelectorAll<HTMLButtonElement>('[data-reveal-spoiler]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.previousElementSibling;
+          p?.classList.remove('blur-sm', 'select-none');
+          btn.remove();
+        });
+      });
+      // Toggle Load more
+      if (loadMoreWrap) {
+        loadMoreWrap.classList.toggle('hidden', nextBefore === null);
+      }
+      commentsLoaded = true;
+    } catch {
+      if (commentsStatus) commentsStatus.textContent = '';
+    }
+  }
+
+  // Lazy-load comments when section approaches viewport
+  if (commentsSection && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !commentsLoaded) {
+          io.disconnect();
+          loadComments();
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    io.observe(commentsSection);
+  } else if (commentsSection) {
+    loadComments();
+  }
+
+  // Load more pagination
+  loadMoreBtn?.addEventListener('click', () => {
+    if (nextBefore !== null) loadComments(true);
+  });
+
+  // Comment composer
+  commentForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!commentBody || !commentsSection) return;
+    const text = commentBody.value.trim();
+    if (!text) return;
+    const sid = Number(commentsSection.getAttribute('data-series-id'));
+    const res = await fetch('/api/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        series_id: sid,
+        chapter_number: 0,
+        body: text,
+        spoiler: Boolean(commentSpoiler?.checked),
+      }),
+    });
+    if (res.ok) {
+      commentBody.value = '';
+      if (commentSpoiler) commentSpoiler.checked = false;
+      if (commentsStatus) commentsStatus.textContent = '';
+      nextBefore = null;
+      loadComments();
+      toast('Comment posted', 'success');
+    } else if (commentsStatus) {
+      commentsStatus.textContent = 'Could not post comment.';
+    }
+  });
+</script>

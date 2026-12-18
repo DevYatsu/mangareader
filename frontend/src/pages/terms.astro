@@ -1,0 +1,143 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { apiFetch, fetchMeta, type LegalResponse } from '../lib/api';
+import { renderMarkdown, extractHeadings } from '../lib/markdown';
+
+const [meta, legalRes] = await Promise.all([
+  fetchMeta(Astro.request),
+  apiFetch<LegalResponse>('/api/v1/legal/terms', Astro.request),
+]);
+
+const doc = legalRes.data ?? {
+  title: 'Terms of Service',
+  body: 'No terms have been published yet.',
+};
+
+const html = renderMarkdown(doc.body);
+const headings = extractHeadings(doc.body).filter((h) => h.level === 2 || h.level === 3);
+const showToc = headings.length >= 2;
+---
+
+<BaseLayout title={doc.title} meta={meta}>
+  <article class="mx-auto max-w-3xl rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-10">
+    <h1 class="font-display text-3xl font-bold tracking-tight text-white">{doc.title}</h1>
+
+    {showToc && (
+      <nav class="mt-6 rounded-xl border border-white/[0.06] bg-obsidian p-4" aria-label="Table of contents">
+        <p class="text-xs font-semibold uppercase tracking-wider text-zinc-500">Contents</p>
+        <ul class="mt-2 space-y-1.5">
+          {headings.map((h) => (
+            <li class={h.level === 3 ? 'pl-4' : ''}>
+              <a href={`#${h.id}`} class="text-sm text-zinc-400 transition-colors hover:text-accent">
+                {h.text}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    )}
+
+    <div class="legal-prose mt-6" set:html={html} />
+  </article>
+</BaseLayout>
+
+<style>
+  .legal-prose {
+    font-size: 0.875rem;
+    line-height: 1.75;
+    color: #d4d4d8;
+  }
+  .legal-prose :global(h2) {
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #ffffff;
+    margin-top: 2rem;
+    margin-bottom: 0.75rem;
+    scroll-margin-top: 5rem;
+  }
+  .legal-prose :global(h3) {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: #f4f4f5;
+    margin-top: 1.5rem;
+    margin-bottom: 0.5rem;
+    scroll-margin-top: 5rem;
+  }
+  .legal-prose :global(h4) {
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: #e4e4e7;
+    margin-top: 1.25rem;
+    margin-bottom: 0.5rem;
+    scroll-margin-top: 5rem;
+  }
+  .legal-prose :global(p) {
+    margin-bottom: 1rem;
+  }
+  .legal-prose :global(strong) {
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .legal-prose :global(em) {
+    font-style: italic;
+  }
+  .legal-prose :global(a) {
+    color: var(--brand-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    transition: color 150ms;
+  }
+  .legal-prose :global(a:hover) {
+    color: var(--brand-accent-hover);
+  }
+  .legal-prose :global(ul),
+  .legal-prose :global(ol) {
+    margin-bottom: 1rem;
+    padding-left: 1.5rem;
+  }
+  .legal-prose :global(ul) {
+    list-style-type: disc;
+  }
+  .legal-prose :global(ol) {
+    list-style-type: decimal;
+  }
+  .legal-prose :global(li) {
+    margin-bottom: 0.375rem;
+  }
+  .legal-prose :global(blockquote) {
+    border-left: 3px solid var(--brand-accent);
+    padding-left: 1rem;
+    margin: 1rem 0;
+    color: #a1a1aa;
+    font-style: italic;
+  }
+  .legal-prose :global(hr) {
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin: 2rem 0;
+  }
+  .legal-prose :global(code) {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-radius: 0.375rem;
+    padding: 0.125rem 0.375rem;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.8125rem;
+    color: #f4f4f5;
+  }
+  .legal-prose :global(pre) {
+    background-color: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0.5rem;
+    padding: 1rem;
+    overflow-x: auto;
+    margin: 1rem 0;
+  }
+  .legal-prose :global(pre code) {
+    background: none;
+    padding: 0;
+    font-size: 0.8125rem;
+    line-height: 1.6;
+  }
+</style>

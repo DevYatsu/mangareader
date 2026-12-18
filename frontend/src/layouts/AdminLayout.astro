@@ -1,0 +1,262 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import type { MetaResponse } from '../lib/api';
+import { getMessages, resolveLocale } from '../i18n';
+
+interface Props {
+  title: string;
+  meta: MetaResponse;
+  activeTab: 'overview' | 'branding' | 'series' | 'sources' | 'sync' | 'users' | 'email';
+}
+
+const { title, meta, activeTab } = Astro.props;
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+const tabs = [
+  {
+    key: 'overview',
+    href: '/admin',
+    label: t.admin.overview,
+    description: 'Catalog totals, cache usage, and sync status.',
+  },
+  {
+    key: 'branding',
+    href: '/admin/branding',
+    label: t.admin.branding,
+    description: 'Site identity, colors, home sections, SEO, and legal pages.',
+  },
+  {
+    key: 'series',
+    href: '/admin/series',
+    label: t.admin.series,
+    description: 'Rename series, set covers, control visibility, or merge duplicates.',
+  },
+  {
+    key: 'sources',
+    href: '/admin/sources',
+    label: t.admin.sourcesCache,
+    description: 'Source health, manual scans, pausing, and image cache storage.',
+  },
+  {
+    key: 'sync',
+    href: '/admin/sync',
+    label: t.admin.syncRuns,
+    description: 'Review sync activity, failures, progress, and retries.',
+  },
+  {
+    key: 'users',
+    href: '/admin/users',
+    label: t.admin.users,
+    description: 'Manage roles and account access for registered users.',
+  },
+  {
+    key: 'email',
+    href: '/admin/email',
+    label: t.admin.email,
+    description: 'Configure outgoing email and email verification for sign-up.',
+  },
+] as const;
+
+const active = tabs.find((tab) => tab.key === activeTab) ?? tabs[0];
+
+const navGroups = [
+  {
+    label: 'General',
+    items: tabs.filter((tab) => tab.key === 'overview' || tab.key === 'branding'),
+  },
+  {
+    label: 'Catalog',
+    items: tabs.filter((tab) => tab.key === 'series' || tab.key === 'sources' || tab.key === 'sync'),
+  },
+  {
+    label: 'Access & Mail',
+    items: tabs.filter((tab) => tab.key === 'users' || tab.key === 'email'),
+  },
+];
+---
+
+<BaseLayout title={`${title} · Admin`} meta={meta} activeNav="admin">
+  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
+    <aside class="hidden lg:block">
+      <div class="sticky top-24">
+        <div class="mb-5 flex items-center gap-2.5 px-3">
+          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
+            </svg>
+          </span>
+          <span class="text-sm font-semibold text-white">Admin console</span>
+        </div>
+
+        <nav aria-label="Admin sections" class="space-y-6">
+          {navGroups.map((group) => (
+            <div>
+              <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{group.label}</p>
+              <ul class="space-y-0.5">
+                {group.items.map((tab) => {
+                  const isActive = tab.key === activeTab;
+                  return (
+                    <li>
+                      <a
+                        href={tab.href}
+                        aria-current={isActive ? 'page' : undefined}
+                        class:list={[
+                          'relative flex items-center rounded-lg py-2 pl-3 pr-3 text-sm transition-colors',
+                          isActive
+                            ? 'bg-accent-soft font-medium text-accent'
+                            : 'font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
+                        ]}
+                      >
+                        {isActive && (
+                          <span class="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-accent" aria-hidden="true" />
+                        )}
+                        {tab.label}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </nav>
+
+        <div class="mt-6 space-y-1 border-t border-white/[0.08] pt-4">
+          <a
+            href="/mod/reports"
+            class="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-zinc-100"
+          >
+            {t.admin.moderationQueue}
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17L17 7M9 7h8v8" />
+            </svg>
+          </a>
+          <a
+            href="/"
+            class="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-zinc-100"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 12H5M11 18l-6-6 6-6" />
+            </svg>
+            Back to site
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <div class="min-w-0">
+      <div class="sticky top-16 z-30 -mx-4 mb-6 flex items-center justify-between border-b border-white/[0.08] bg-obsidian/90 px-4 py-3 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:hidden">
+        <span class="text-sm font-semibold text-white">{active.label}</span>
+        <button
+          id="admin-menu-btn"
+          type="button"
+          class="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+          aria-label="Open admin navigation"
+          aria-controls="admin-drawer"
+        >
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+      </div>
+
+      <header class="mb-6 flex flex-col gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div class="min-w-0">
+          <h1 class="text-xl font-semibold tracking-tight text-white sm:text-2xl">{active.label}</h1>
+          <p class="mt-1 text-sm leading-relaxed text-zinc-400">{active.description}</p>
+        </div>
+        <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <slot name="actions" />
+        </div>
+      </header>
+
+      <slot />
+    </div>
+  </div>
+
+  <div id="admin-drawer" class="fixed inset-0 z-50 hidden lg:hidden" role="dialog" aria-modal="true" aria-label="Admin navigation">
+    <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" data-drawer-close></div>
+    <div class="absolute inset-y-0 left-0 w-72 max-w-[85vw] overflow-y-auto border-r border-white/[0.08] bg-obsidian p-4">
+      <div class="mb-5 flex items-center justify-between px-1">
+        <span class="text-sm font-semibold text-white">Admin console</span>
+        <button
+          type="button"
+          data-drawer-close
+          class="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+          aria-label="Close admin navigation"
+        >
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+
+      <nav aria-label="Admin sections" class="space-y-6">
+        {navGroups.map((group) => (
+          <div>
+            <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{group.label}</p>
+            <ul class="space-y-0.5">
+              {group.items.map((tab) => {
+                const isActive = tab.key === activeTab;
+                return (
+                  <li>
+                    <a
+                      href={tab.href}
+                      aria-current={isActive ? 'page' : undefined}
+                      class:list={[
+                        'relative flex items-center rounded-lg py-2 pl-3 pr-3 text-sm transition-colors',
+                        isActive
+                          ? 'bg-accent-soft font-medium text-accent'
+                          : 'font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
+                      ]}
+                    >
+                      {isActive && (
+                        <span class="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-accent" aria-hidden="true" />
+                      )}
+                      {tab.label}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      <div class="mt-6 space-y-1 border-t border-white/[0.08] pt-4">
+        <a
+          href="/mod/reports"
+          class="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-zinc-100"
+        >
+          {t.admin.moderationQueue}
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17L17 7M9 7h8v8" />
+          </svg>
+        </a>
+        <a
+          href="/"
+          class="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-zinc-100"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 12H5M11 18l-6-6 6-6" />
+          </svg>
+          Back to site
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const menuBtn = document.getElementById('admin-menu-btn');
+    const drawer = document.getElementById('admin-drawer');
+    const setDrawer = (open: boolean) => drawer?.classList.toggle('hidden', !open);
+    menuBtn?.addEventListener('click', () => setDrawer(true));
+    drawer?.querySelectorAll('[data-drawer-close]').forEach((el) => {
+      el.addEventListener('click', () => setDrawer(false));
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') setDrawer(false);
+    });
+  </script>
+</BaseLayout>

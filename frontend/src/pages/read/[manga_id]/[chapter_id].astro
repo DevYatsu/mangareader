@@ -1,0 +1,1334 @@
+---
+import '../../../styles/global.css';
+import MangaPageFlipLoader from '../../../components/MangaPageFlipLoader.astro';
+import { apiFetch, fetchMeta, type ReaderChapterResponse } from '../../../lib/api';
+import { formatChapter } from '../../../lib/time';
+import { resolveTheme, siteConfig, themeStyleAttr } from '../../../config/site';
+import { getMessages, resolveLocale } from '../../../i18n';
+
+const { manga_id, chapter_id } = Astro.params;
+const [meta, chapterRes] = await Promise.all([
+  fetchMeta(Astro.request),
+  apiFetch<ReaderChapterResponse>(`/api/v1/read/${manga_id}/${chapter_id}`, Astro.request),
+]);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+if (!chapterRes.ok || !chapterRes.data) {
+  Astro.response.status = 404;
+}
+
+const data = chapterRes.data;
+const theme = resolveTheme(meta.accent, meta.bg_page);
+const title = data
+  ? `${t.home.chPrefix} ${formatChapter(data.chapter_number)} — ${data.manga_title} — ${meta.site_title}`
+  : `Not Found — ${meta.site_title}`;
+
+const initialLayout = data?.prefs?.layout === 'vertical' ? 'single' : (data?.prefs?.layout ?? 'strip');
+const initialDirection = data?.prefs?.direction ?? 'rtl';
+const initialBg = data?.prefs?.bg ?? 'black';
+const initialWidth = data?.prefs?.width && data.prefs.width >= 480 ? data.prefs.width : 820;
+
+const payload = data
+  ? JSON.stringify({
+      mangaId: data.manga_id,
+      seriesId: data.series_id ?? 0,
+      chapterId: data.chapter_id,
+      chapterNumber: data.chapter_number,
+      totalPages: data.total_pages,
+      syncing: data.syncing,
+      loggedIn: Boolean(meta.user),
+      prevUrl: data.prev_chapter ? `/read/${data.manga_id}/${data.prev_chapter.id}` : null,
+      nextUrl: data.next_chapter ? `/read/${data.manga_id}/${data.next_chapter.id}` : null,
+      prefs: {
+        layout: initialLayout,
+        direction: initialDirection,
+        bg: initialBg,
+        width: initialWidth,
+      },
+      strings: {
+        noCommentsYet: t.reader.noCommentsYet,
+        revealSpoiler: t.reader.revealSpoiler,
+      },
+    }).replace(/</g, '\\u003c')
+  : '{}';
+---
+
+<!doctype html>
+<html lang={locale} class="dark" style={themeStyleAttr(theme)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content={theme.background} />
+    <title>{title}</title>
+    <link rel="preload" href="/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/space-grotesk-var-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" type="image/svg+xml" href={siteConfig.logoUrl || '/favicon.svg'} />
+  </head>
+  <body
+    id="reader-body"
+    data-layout={initialLayout}
+    data-direction={initialDirection}
+    data-bg={initialBg}
+    data-focus="0"
+    style={`--reader-max-w:${initialWidth}px;`}
+    class="min-h-dvh bg-[#050506] text-zinc-100 antialiased transition-colors duration-200"
+  >
+    {!data ? (
+      <div class="flex min-h-dvh items-center justify-center px-4">
+        <div class="max-w-md rounded-2xl border border-white/10 bg-zinc-900 p-8 text-center">
+          <h1 class="font-display text-2xl font-bold text-white">{t.reader.notFoundTitle}</h1>
+          <p class="mt-2 text-sm text-zinc-400">
+            {t.reader.notFoundDesc}
+          </p>
+          <a
+            href="/series"
+            class="mt-6 inline-flex rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+          >
+            {t.reader.backToSeries}
+          </a>
+        </div>
+      </div>
+    ) : (
+      <>
+        <!-- Top 2px Live Reading Progress Bar -->
+        <div class="fixed inset-x-0 top-0 z-50 h-0.5 bg-white/10 pointer-events-none">
+          <div
+            id="reader-progress-bar"
+            class="h-full bg-accent transition-[width] duration-150 ease-out"
+            style="width: 0%"
+          />
+        </div>
+
+        <!-- Auto-Hiding Glassmorphic Topbar -->
+        <header
+          id="reader-topbar"
+          class="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-zinc-950/85 backdrop-blur-xl transition-transform duration-300 ease-out"
+        >
+          <div class="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <a
+                href={data.back_url}
+                aria-label={t.reader.backToSeries}
+                class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
+              >
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M19 12H5m7-7-7 7 7 7" />
+                </svg>
+              </a>
+              <div class="min-w-0">
+                <a
+                  href={data.back_url}
+                  class="block truncate text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
+                >
+                  {data.manga_title}
+                </a>
+                <p class="truncate font-display text-sm font-bold text-white tabular-nums">
+                  {t.series.chapterSingular} {formatChapter(data.chapter_number)}
+                  {data.chapter_title ? ` · ${data.chapter_title}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-1.5">
+              <span
+                id="reader-topbar-counter"
+                class="hidden sm:inline-flex rounded-lg bg-white/[0.06] px-2.5 py-1 font-display text-xs font-semibold text-zinc-200 tabular-nums"
+              >
+                1 / {data.total_pages}
+              </span>
+
+              <button
+                id="reader-focus-btn"
+                type="button"
+                title={`${t.reader.shortcutFocus} (F)`}
+                aria-label={t.reader.shortcutFocus}
+                class="inline-flex h-10 w-10 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <svg class="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+              </button>
+
+              <button
+                id="reader-settings-btn"
+                type="button"
+                title={`${t.reader.settingsTitle} (S)`}
+                aria-label={t.reader.settingsTitle}
+                class="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.14] cursor-pointer"
+              >
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" />
+                </svg>
+                <span class="hidden sm:inline">{t.reader.styleBtn}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Exit Focus Pill -->
+        <button
+          id="reader-focus-exit"
+          type="button"
+          class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 rounded-full border border-accent-border bg-obsidian/90 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl transition hover:border-accent cursor-pointer"
+        >
+          {t.reader.exitFocus}
+        </button>
+
+        <!-- Floating Bottom HUD Pill -->
+        <div
+          id="reader-hud"
+          class="fixed bottom-5 right-5 z-30 flex items-center gap-1 rounded-full border border-white/10 bg-zinc-950/85 p-1 text-xs font-semibold text-zinc-100 shadow-2xl shadow-black/70 backdrop-blur-xl transition-opacity duration-200"
+        >
+          <button
+            id="hud-prev-btn"
+            type="button"
+            aria-label="Previous page"
+            class="hidden h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            &lsaquo;
+          </button>
+          <button
+            id="hud-page-btn"
+            type="button"
+            aria-label="Toggle reader menu"
+            class="px-3 py-1 font-display tabular-nums text-zinc-100 hover:text-accent cursor-pointer"
+          >
+            1 / {data.total_pages}
+          </button>
+          <button
+            id="hud-next-btn"
+            type="button"
+            aria-label="Next page"
+            class="hidden h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            &rsaquo;
+          </button>
+        </div>
+
+        <!-- Tap Zones for Single / Double Paged Modes -->
+        <div id="reader-zones" class="fixed inset-0 z-20 hidden">
+          <button
+            type="button"
+            data-zone="left"
+            aria-label="Left navigation zone"
+            class="absolute inset-y-0 left-0 w-[32%] bg-transparent cursor-pointer focus:outline-none"
+          />
+          <button
+            type="button"
+            data-zone="center"
+            aria-label="Toggle reader controls"
+            class="absolute inset-y-0 left-[32%] w-[36%] bg-transparent cursor-pointer focus:outline-none"
+          />
+          <button
+            type="button"
+            data-zone="right"
+            aria-label="Right navigation zone"
+            class="absolute inset-y-0 right-0 w-[32%] bg-transparent cursor-pointer focus:outline-none"
+          />
+        </div>
+
+        <!-- Reader Canvas -->
+        {data.syncing ? (
+          <main class="mx-auto flex max-w-2xl flex-col gap-4 px-4 pb-20 pt-24">
+            <div class="rounded-2xl border border-white/10 bg-zinc-900/70 p-6 text-center">
+              <MangaPageFlipLoader label={t.reader.loadingPages} />
+              <p class="text-xs text-zinc-400">{t.reader.syncingArtwork}</p>
+            </div>
+            <div class="aspect-[3/4] w-full animate-pulse rounded-xl bg-zinc-900" />
+            <div class="aspect-[3/4] w-full animate-pulse rounded-xl bg-zinc-900" />
+          </main>
+        ) : data.total_pages === 0 ? (
+          <main class="flex min-h-dvh flex-col items-center justify-center px-4 text-center">
+            <p class="font-display text-lg font-semibold text-zinc-200">{t.reader.noPagesYet}</p>
+            <a
+              href={data.back_url}
+              class="mt-4 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+            >
+              {t.reader.backToSeries}
+            </a>
+          </main>
+        ) : (
+          <main id="reader-canvas" class="mx-auto w-full pt-14">
+            <div
+              id="reader-pages"
+              class="mx-auto flex w-full flex-col items-center"
+              style="max-width: var(--reader-max-w, 820px);"
+            >
+              {data.pages.map((page, idx) => (
+                <figure
+                  class="reader-page-item relative w-full select-none"
+                  data-state="loading"
+                  data-page-idx={page.index}
+                  data-page-src={page.url}
+                >
+                  <div class="reader-page-skeleton relative flex min-h-[65dvh] aspect-[2/3] w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-zinc-900/80">
+                    <div class="reader-page-shimmer absolute inset-0 animate-pulse" aria-hidden="true" />
+                    <div class="relative flex flex-col items-center gap-3">
+                      <span class="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-accent" aria-hidden="true" />
+                      <span class="rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-300 shadow-lg">
+                        Loading page {page.index}...
+                      </span>
+                    </div>
+                  </div>
+                  <img
+                    src={page.url}
+                    alt={`Page ${page.index}`}
+                    loading={idx < 2 ? 'eager' : 'lazy'}
+                    fetchpriority={idx < 2 ? 'high' : undefined}
+                    decoding="async"
+                    class="reader-page-img absolute inset-0 mx-auto block h-full w-full object-contain opacity-0 transition-opacity duration-300"
+                  />
+                  <div class="reader-page-error relative min-h-[65dvh] w-full flex-col items-center justify-center gap-3 py-16 text-center">
+                    <p class="text-xs text-zinc-400">Page {page.index} {t.reader.pageFailed}</p>
+                    <button
+                      type="button"
+                      class="reader-retry-btn rounded-xl border border-accent-border bg-accent-soft px-4 py-2 text-xs font-semibold text-accent hover:border-accent cursor-pointer"
+                    >
+                      {t.reader.retry}
+                    </button>
+                  </div>
+                </figure>
+              ))}
+            </div>
+          </main>
+        )}
+
+        <!-- End-of-Chapter Navigation & Next-Up -->
+        <section
+          id="reader-footer-nav"
+          class="mx-auto max-w-3xl space-y-6 px-4 py-12"
+        >
+          <div class="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-zinc-900/90 p-6 backdrop-blur-xl">
+            <div class="manga-screentone-subtle pointer-events-none absolute inset-0 opacity-45" aria-hidden="true" />
+            <div class="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{t.reader.finishedChapter}</p>
+                <h2 class="mt-0.5 font-display text-lg font-bold text-white">
+                  {data.manga_title} · Ch. {formatChapter(data.chapter_number)}
+                </h2>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2.5">
+                {data.prev_chapter ? (
+                  <a
+                    href={`/read/${data.manga_id}/${data.prev_chapter.id}`}
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-white/10"
+                  >
+                    &larr; {t.home.chPrefix} {formatChapter(data.prev_chapter.number)}
+                  </a>
+                ) : (
+                  <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
+                    {t.reader.firstChapter}
+                  </span>
+                )}
+
+                <a
+                  href={data.back_url}
+                  class="inline-flex items-center rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-white/[0.06] hover:text-white"
+                >
+                  {t.reader.seriesBtn}
+                </a>
+
+                {data.next_chapter ? (
+                  <a
+                    href={`/read/${data.manga_id}/${data.next_chapter.id}`}
+                    class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover"
+                  >
+                    {t.home.nextPrefix}: {t.home.chPrefix} {formatChapter(data.next_chapter.number)} &rarr;
+                  </a>
+                ) : (
+                  <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
+                    {t.reader.latestChapter}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {data.upcoming.length > 1 && (
+              <div class="mt-5 border-t border-white/[0.07] pt-4">
+                <p class="mb-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">{t.reader.upNext}</p>
+                <div class="flex flex-wrap gap-2">
+                  {data.upcoming.map((up) => (
+                    <a
+                      href={`/read/${data.manga_id}/${up.id}`}
+                      class="rounded-lg border border-white/[0.08] bg-obsidian/70 px-3 py-1.5 font-display text-xs font-semibold text-zinc-300 transition hover:border-accent-border hover:text-white"
+                    >
+                      {t.series.chapterSingular} {formatChapter(up.number)}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <!-- Chapter Comments -->
+          {siteConfig.features.comments && data.series_id && (
+            <div
+              id="chapter-comments-box"
+              data-series-id={data.series_id}
+              data-chapter-number={data.chapter_number}
+              data-logged-in={meta.user ? '1' : '0'}
+              class="rounded-2xl border border-white/[0.08] bg-zinc-900/90 p-6 backdrop-blur-xl"
+            >
+              <div class="mb-4 flex items-center justify-between">
+                <h3 class="font-display text-lg font-bold text-white">
+                  {t.reader.discussion}
+                  <span
+                    id="comments-count-badge"
+                    class="ml-2 rounded-md bg-white/[0.07] px-2 py-0.5 text-xs font-semibold text-zinc-300 tabular-nums"
+                  >
+                    {data.comment_count}
+                  </span>
+                </h3>
+              </div>
+
+              {meta.user ? (
+                <form id="comment-compose-form" class="mb-6 space-y-3">
+                  <textarea
+                    id="comment-body-input"
+                    rows="3"
+                    required
+                    maxlength="2000"
+                    placeholder={t.reader.commentPlaceholder}
+                    class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                  />
+                  <div class="flex items-center justify-between">
+                    <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
+                      <input
+                        id="comment-spoiler-input"
+                        type="checkbox"
+                        class="rounded border-white/20 bg-surface accent-accent"
+                      />
+                      {t.reader.containsSpoilers}
+                    </label>
+                    <button
+                      type="submit"
+                      class="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
+                    >
+                      {t.reader.postComment}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p class="mb-5 rounded-xl border border-white/[0.06] bg-obsidian/60 px-4 py-3 text-xs text-zinc-400">
+                  <a href="/login" class="font-semibold text-accent hover:text-accent-hover">{t.nav.signIn}</a> {t.reader.signInToDiscuss}
+                </p>
+              )}
+
+              <p id="comments-status" class="text-xs text-zinc-500" />
+              <ol id="comments-list" class="divide-y divide-white/[0.06]" />
+            </div>
+          )}
+        </section>
+
+        <!-- Slide-Over Settings Drawer -->
+        <div id="reader-settings-drawer" class="fixed inset-0 z-50 hidden">
+          <div id="settings-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-xs" />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.reader.settingsTitle}
+            class="absolute inset-y-0 right-0 flex w-full max-w-sm flex-col border-l border-white/10 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-2xl"
+          >
+            <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+              <h2 class="font-display text-lg font-bold text-white">{t.reader.settingsTitle}</h2>
+              <button
+                id="settings-close-btn"
+                type="button"
+                aria-label="Close settings"
+                class="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div class="flex-1 space-y-6 overflow-y-auto p-5">
+              <!-- Reading Mode -->
+              <div class="space-y-2.5">
+                <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.readingMode}</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    data-set-layout="strip"
+                    class="setting-layout-btn flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <span class="flex h-8 w-8 flex-col justify-center gap-1 rounded bg-white/10 p-1.5">
+                      <span class="h-1.5 w-full rounded-xs bg-current opacity-80" />
+                      <span class="h-1.5 w-full rounded-xs bg-current opacity-50" />
+                      <span class="h-1.5 w-full rounded-xs bg-current opacity-80" />
+                    </span>
+                    {t.reader.modeStrip}
+                  </button>
+                  <button
+                    type="button"
+                    data-set-layout="single"
+                    class="setting-layout-btn flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <span class="flex h-8 w-8 items-center justify-center rounded bg-white/10 p-1.5">
+                      <span class="h-full w-4 rounded-xs bg-current opacity-80" />
+                    </span>
+                    {t.reader.modeSingle}
+                  </button>
+                  <button
+                    type="button"
+                    data-set-layout="double"
+                    class="setting-layout-btn flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <span class="flex h-8 w-8 items-center justify-center gap-0.5 rounded bg-white/10 p-1.5">
+                      <span class="h-full w-3 rounded-xs bg-current opacity-80" />
+                      <span class="h-full w-3 rounded-xs bg-current opacity-60" />
+                    </span>
+                    {t.reader.modeSpread}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Reading Direction -->
+              <div class="space-y-2.5">
+                <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.readingDirection}</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-set-direction="rtl"
+                    class="setting-dir-btn rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    {t.reader.dirRtl}
+                  </button>
+                  <button
+                    type="button"
+                    data-set-direction="ltr"
+                    class="setting-dir-btn rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    {t.reader.dirLtr}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Background Surface -->
+              <div class="space-y-2.5">
+                <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.canvasTone}</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    data-set-bg="black"
+                    class="setting-bg-btn flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#050506] px-3 py-2.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    <span class="h-3 w-3 rounded-full bg-zinc-900 ring-1 ring-white/30" />
+                    {t.reader.toneDark}
+                  </button>
+                  <button
+                    type="button"
+                    data-set-bg="sepia"
+                    class="setting-bg-btn flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#f4ecd8] px-3 py-2.5 text-xs font-semibold text-stone-900 cursor-pointer"
+                  >
+                    <span class="h-3 w-3 rounded-full bg-[#e6d7b8] ring-1 ring-stone-400" />
+                    {t.reader.tonePaper}
+                  </button>
+                  <button
+                    type="button"
+                    data-set-bg="white"
+                    class="setting-bg-btn flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white px-3 py-2.5 text-xs font-semibold text-zinc-900 cursor-pointer"
+                  >
+                    <span class="h-3 w-3 rounded-full bg-zinc-100 ring-1 ring-zinc-300" />
+                    {t.reader.toneLight}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Max Page Width -->
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.columnWidth}</p>
+                  <span id="width-value-label" class="font-display text-xs font-semibold text-accent tabular-nums">
+                    {initialWidth}px
+                  </span>
+                </div>
+                <input
+                  id="reader-width-slider"
+                  type="range"
+                  min="520"
+                  max="1200"
+                  step="20"
+                  value={initialWidth}
+                  class="w-full accent-accent cursor-pointer"
+                />
+              </div>
+
+              <!-- Keyboard Shortcuts -->
+              <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-2">
+                <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.shortcuts}</p>
+                <div class="grid grid-cols-2 gap-y-1.5 text-xs text-zinc-400">
+                  <span>{t.reader.shortcutNextPrev}</span><span class="text-right font-mono text-zinc-200">&larr; / &rarr; or A / D</span>
+                  <span>{t.reader.shortcutControls}</span><span class="text-right font-mono text-zinc-200">M</span>
+                  <span>{t.reader.shortcutSettings}</span><span class="text-right font-mono text-zinc-200">S</span>
+                  <span>{t.reader.shortcutFocus}</span><span class="text-right font-mono text-zinc-200">F</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <script id="reader-bootstrap" type="application/json" set:html={payload} />
+      </>
+    )}
+
+    <style>
+      body[data-bg="black"] {
+        background-color: #050506;
+        color: #f4f4f5;
+      }
+      body[data-bg="sepia"] {
+        background-color: #f4ecd8;
+        color: #1f1a12;
+      }
+      body[data-bg="white"] {
+        background-color: #ffffff;
+        color: #111111;
+      }
+
+      body[data-layout="strip"] .reader-page-item {
+        content-visibility: auto;
+        contain-intrinsic-size: 800px 1150px;
+      }
+
+      .reader-page-shimmer {
+        background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.07) 50%, transparent 80%);
+        background-size: 200% 100%;
+        animation: reader-shimmer 1.8s ease-in-out infinite;
+      }
+      .reader-page-error {
+        display: none;
+      }
+      .reader-page-item[data-state="ready"] .reader-page-skeleton,
+      .reader-page-item[data-state="error"] .reader-page-skeleton {
+        display: none;
+      }
+      .reader-page-item[data-state="ready"] .reader-page-img {
+        position: relative;
+        inset: auto;
+        height: auto;
+        opacity: 1;
+      }
+      .reader-page-item[data-state="error"] .reader-page-img {
+        display: none;
+      }
+      .reader-page-item[data-state="error"] .reader-page-error {
+        display: flex;
+      }
+
+      @keyframes reader-shimmer {
+        from { background-position: 200% 0; }
+        to { background-position: -200% 0; }
+      }
+
+      body[data-layout="single"] #reader-pages {
+        min-height: calc(100dvh - 3.5rem);
+        justify-content: center;
+      }
+      body[data-layout="single"] .reader-page-item img {
+        max-height: calc(100dvh - 4rem);
+        width: auto;
+        max-width: 100%;
+        object-fit: contain;
+      }
+
+      body[data-layout="double"] #reader-pages {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        justify-content: center;
+        align-items: center;
+        max-width: min(100%, 1600px) !important;
+        min-height: calc(100dvh - 3.5rem);
+        gap: 2px;
+      }
+      body[data-layout="double"][data-direction="rtl"] #reader-pages {
+        flex-direction: row-reverse;
+      }
+      body[data-layout="double"] .reader-page-item {
+        width: auto;
+        max-width: 50%;
+      }
+      body[data-layout="double"] .reader-page-item img {
+        max-height: calc(100dvh - 4rem);
+        width: auto;
+        max-width: 100%;
+        object-fit: contain;
+      }
+
+      body[data-focus="1"] #reader-topbar,
+      body[data-focus="1"] #reader-hud {
+        opacity: 0;
+        pointer-events: none;
+      }
+      body[data-focus="1"] #reader-focus-exit {
+        display: inline-flex;
+      }
+    </style>
+
+    <script>
+      import { formatAbsoluteDate, relativeTime } from '../../../lib/time';
+
+      const bootEl = document.getElementById('reader-bootstrap');
+      if (bootEl && bootEl.textContent) {
+        const cfg = JSON.parse(bootEl.textContent);
+        const body = document.getElementById('reader-body')!;
+        const topbar = document.getElementById('reader-topbar')!;
+        const progressBar = document.getElementById('reader-progress-bar')!;
+        const topbarCounter = document.getElementById('reader-topbar-counter')!;
+        const hudPageBtn = document.getElementById('hud-page-btn')!;
+        const hudPrevBtn = document.getElementById('hud-prev-btn')!;
+        const hudNextBtn = document.getElementById('hud-next-btn')!;
+        const zones = document.getElementById('reader-zones')!;
+        const drawer = document.getElementById('reader-settings-drawer')!;
+        const widthSlider = document.getElementById('reader-width-slider') as HTMLInputElement | null;
+        const widthLabel = document.getElementById('width-value-label');
+        const pages = Array.from(document.querySelectorAll<HTMLElement>('.reader-page-item'));
+
+        // Sync polling if chapter is still scraping
+        if (cfg.syncing) {
+          let tries = 0;
+          const iv = window.setInterval(async () => {
+            tries++;
+            try {
+              const r = await fetch(`/api/check-chapter/${cfg.chapterId}`);
+              const d = await r.json();
+              if (d.pages > 0) {
+                window.clearInterval(iv);
+                window.location.reload();
+              }
+            } catch { /* ignore */ }
+            if (tries >= 25) window.clearInterval(iv);
+          }, 1500);
+        }
+
+        // Load saved local prefs overlay
+        const LOCAL_PREFS_KEY = 'mangaread_astro_prefs';
+        let prefs = { ...cfg.prefs };
+        try {
+          const saved = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || 'null');
+          if (saved) prefs = { ...prefs, ...saved };
+        } catch { /* ignore */ }
+
+        let currentPage = 0;
+        let chromeVisible = true;
+        let restoring = false;
+        let anchorTarget: { page: number; offsetRatio: number; extraY: number } | null = null;
+        let anchorTimer: number | null = null;
+
+        const POS_STORAGE_KEY = `mangaread_pos_${cfg.chapterId}`;
+        const TOPBAR_OFFSET = 56;
+
+        function clampPage(page: number) {
+          return Math.max(1, Math.min(cfg.totalPages || 1, Math.round(page)));
+        }
+
+        function readSavedPosition(): { page: number; offsetRatio: number; extraY: number } | null {
+          if (cfg.totalPages === 0) return null;
+          // 1. Explicit URL hash (#p=N)
+          const hashMatch = window.location.hash.match(/^#p=(\d+)$/);
+          if (hashMatch) {
+            const p = Number(hashMatch[1]);
+            if (Number.isFinite(p) && p >= 1) {
+              return { page: clampPage(p), offsetRatio: 0, extraY: 0 };
+            }
+          }
+          // 2. Exact per-chapter scroll/page position
+          try {
+            const raw = localStorage.getItem(POS_STORAGE_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed.page === 'number' && parsed.page >= 1) {
+                return {
+                  page: clampPage(parsed.page),
+                  offsetRatio:
+                    typeof parsed.offsetRatio === 'number' && Number.isFinite(parsed.offsetRatio)
+                      ? Math.max(0, Math.min(1, parsed.offsetRatio))
+                      : 0,
+                  extraY:
+                    typeof parsed.extraY === 'number' && Number.isFinite(parsed.extraY)
+                      ? Math.max(0, parsed.extraY)
+                      : 0,
+                };
+              }
+            }
+          } catch { /* ignore */ }
+          // 3. Fallback to series-level reading progress
+          if (cfg.seriesId) {
+            try {
+              const state = JSON.parse(localStorage.getItem('mangaread_read_' + cfg.seriesId) || '{}');
+              const entry = state['ch_' + cfg.chapterId];
+              if (entry && typeof entry.page === 'number' && entry.page >= 1) {
+                return { page: clampPage(entry.page), offsetRatio: 0, extraY: 0 };
+              }
+            } catch { /* ignore */ }
+          }
+          return null;
+        }
+
+        function captureStripPosition(): { page: number; offsetRatio: number; extraY: number } {
+          if (pages.length === 0) return { page: 1, offsetRatio: 0, extraY: 0 };
+          const anchorY = TOPBAR_OFFSET + 8;
+          for (let i = 0; i < pages.length; i++) {
+            const rect = pages[i].getBoundingClientRect();
+            if (rect.bottom > anchorY) {
+              const offsetRatio =
+                rect.height > 0 ? Math.max(0, Math.min(0.99, (anchorY - rect.top) / rect.height)) : 0;
+              return { page: i + 1, offsetRatio, extraY: 0 };
+            }
+          }
+          const lastRect = pages[pages.length - 1].getBoundingClientRect();
+          return {
+            page: pages.length,
+            offsetRatio: 1,
+            extraY: Math.max(0, anchorY - lastRect.bottom),
+          };
+        }
+
+        function saveScrollPosition(override?: { page: number; offsetRatio: number; extraY: number }) {
+          if (restoring || cfg.totalPages === 0) return;
+          const pos =
+            override ??
+            (prefs.layout === 'strip'
+              ? captureStripPosition()
+              : { page: currentPage || 1, offsetRatio: 0, extraY: 0 });
+          try {
+            localStorage.setItem(
+              POS_STORAGE_KEY,
+              JSON.stringify({
+                page: clampPage(pos.page),
+                offsetRatio: Number(pos.offsetRatio.toFixed(4)),
+                extraY: Math.round(pos.extraY),
+                updatedAt: Date.now(),
+              }),
+            );
+          } catch { /* ignore */ }
+        }
+
+        function scrollToSavedPosition(target: { page: number; offsetRatio: number; extraY: number }) {
+          const fig = pages[clampPage(target.page) - 1];
+          if (!fig) return;
+          const rect = fig.getBoundingClientRect();
+          const top =
+            rect.top + window.scrollY - TOPBAR_OFFSET + rect.height * target.offsetRatio + target.extraY;
+          window.scrollTo(0, Math.max(0, Math.round(top)));
+        }
+
+        function clearAnchor() {
+          anchorTarget = null;
+          if (anchorTimer !== null) {
+            window.clearTimeout(anchorTimer);
+            anchorTimer = null;
+          }
+        }
+
+        function setChrome(visible: boolean) {
+          chromeVisible = visible;
+          topbar.style.transform = visible ? 'translateY(0)' : 'translateY(-100%)';
+        }
+
+        function savePrefs() {
+          localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
+          if (cfg.loggedIn) {
+            fetch('/api/reader-prefs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                layout: prefs.layout,
+                direction: prefs.direction,
+                bg: prefs.bg,
+                width: prefs.width,
+              }),
+            }).catch(() => {});
+          }
+        }
+
+        let lastSavedPage = 0;
+        function saveProgress(page: number) {
+          if (page === lastSavedPage || cfg.totalPages === 0) return;
+          lastSavedPage = page;
+          const status = page >= cfg.totalPages ? 'finished' : 'started';
+          if (cfg.seriesId) {
+            const key = 'mangaread_read_' + cfg.seriesId;
+            let state: Record<string, unknown> = {};
+            try { state = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* ignore */ }
+            state['ch_' + cfg.chapterId] = { status, page, updated: new Date().toISOString() };
+            localStorage.setItem(key, JSON.stringify(state));
+          }
+          if (cfg.loggedIn) {
+            fetch('/api/progress', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chapter_id: cfg.chapterId, page, status }),
+            }).catch(() => {});
+          }
+        }
+
+        function updateCounters(page: number, persist = true) {
+          const nextPage = clampPage(page);
+          if (nextPage === currentPage) return;
+          currentPage = nextPage;
+          const text = `${currentPage} / ${cfg.totalPages}`;
+          topbarCounter.textContent = text;
+          hudPageBtn.textContent = text;
+          const pct = cfg.totalPages > 0 ? Math.round((currentPage / cfg.totalPages) * 100) : 0;
+          progressBar.style.width = `${pct}%`;
+          if (persist) {
+            saveProgress(currentPage);
+            saveScrollPosition(
+              prefs.layout === 'strip' ? undefined : { page: currentPage, offsetRatio: 0, extraY: 0 },
+            );
+          }
+          preloadAhead(currentPage);
+        }
+
+        // Preload next 4 pages ahead for instant page turns
+        const preloaded = new Set<string>();
+        function preloadAhead(page: number) {
+          for (let offset = 1; offset <= 4; offset++) {
+            const target = pages[page - 1 + offset];
+            const url = target?.dataset.pageSrc;
+            if (url && !preloaded.has(url)) {
+              preloaded.add(url);
+              const img = new Image();
+              img.decoding = 'async';
+              img.src = url;
+            }
+          }
+        }
+
+        function setPageState(fig: HTMLElement, state: 'loading' | 'ready' | 'error') {
+          fig.dataset.state = state;
+          const img = fig.querySelector<HTMLImageElement>('.reader-page-img');
+          img?.classList.toggle('opacity-0', state !== 'ready');
+          img?.classList.toggle('opacity-100', state === 'ready');
+          // Keep the restored strip position anchored when preceding images change height on load.
+          if (anchorTarget && prefs.layout === 'strip' && state !== 'loading') {
+            const idx = Number(fig.dataset.pageIdx || '0');
+            if (idx > 0 && idx <= anchorTarget.page) {
+              const target = anchorTarget;
+              requestAnimationFrame(() => {
+                if (anchorTarget === target) scrollToSavedPosition(target);
+              });
+            }
+          }
+        }
+
+        // Per-page loading, cached-image, error & retry handling
+        pages.forEach((fig) => {
+          const img = fig.querySelector<HTMLImageElement>('.reader-page-img');
+          const retry = fig.querySelector<HTMLButtonElement>('.reader-retry-btn');
+          if (!img || !retry) return;
+          img.addEventListener('load', () => setPageState(fig, 'ready'));
+          img.addEventListener('error', () => setPageState(fig, 'error'));
+          retry.addEventListener('click', () => {
+            const base = fig.dataset.pageSrc || img.src;
+            const sep = base.includes('?') ? '&' : '?';
+            setPageState(fig, 'loading');
+            img.src = `${base}${sep}retry=${Date.now()}`;
+          });
+          // The load event may have fired before this script ran.
+          if (img.complete && img.naturalWidth > 0) {
+            setPageState(fig, 'ready');
+          } else if (img.complete) {
+            setPageState(fig, 'error');
+          }
+        });
+
+        function renderPagedView() {
+          const effectiveLayout =
+            prefs.layout === 'double' && window.innerWidth < 768 ? 'single' : prefs.layout;
+          body.setAttribute('data-layout', effectiveLayout);
+          body.setAttribute('data-direction', prefs.direction);
+          body.setAttribute('data-bg', prefs.bg);
+          body.style.setProperty('--reader-max-w', `${prefs.width}px`);
+
+          const isPaged = effectiveLayout !== 'strip';
+          zones.classList.toggle('hidden', !isPaged);
+          hudPrevBtn.classList.toggle('hidden', !isPaged);
+          hudPrevBtn.classList.toggle('inline-flex', isPaged);
+          hudNextBtn.classList.toggle('hidden', !isPaged);
+          hudNextBtn.classList.toggle('inline-flex', isPaged);
+
+          pages.forEach((el, idx) => {
+            const pageNum = idx + 1;
+            const wasHidden = el.hidden;
+            if (!isPaged) {
+              el.hidden = false;
+              el.classList.remove('animate-page-turn');
+            } else if (effectiveLayout === 'single') {
+              el.hidden = pageNum !== currentPage;
+            } else {
+              // Double spread: show pair starting at odd/current index
+              const start = currentPage % 2 === 0 ? currentPage - 1 : currentPage;
+              el.hidden = pageNum !== start && pageNum !== start + 1;
+            }
+            if (isPaged && !el.hidden && wasHidden) {
+              el.classList.remove('animate-page-turn');
+              void el.offsetWidth;
+              el.classList.add('animate-page-turn');
+            }
+          });
+
+          // Highlight active setting controls
+          document.querySelectorAll<HTMLElement>('.setting-layout-btn').forEach((btn) => {
+            const active = btn.dataset.setLayout === prefs.layout;
+            btn.classList.toggle('border-accent', active);
+            btn.classList.toggle('bg-accent-soft', active);
+            btn.classList.toggle('text-white', active);
+          });
+          document.querySelectorAll<HTMLElement>('.setting-dir-btn').forEach((btn) => {
+            const active = btn.dataset.setDirection === prefs.direction;
+            btn.classList.toggle('border-accent', active);
+            btn.classList.toggle('bg-accent-soft', active);
+            btn.classList.toggle('text-white', active);
+          });
+          document.querySelectorAll<HTMLElement>('.setting-bg-btn').forEach((btn) => {
+            const active = btn.dataset.setBg === prefs.bg;
+            btn.classList.toggle('ring-2', active);
+            btn.classList.toggle('ring-accent', active);
+          });
+        }
+
+        function stepPage(delta: number) {
+          const step = prefs.layout === 'double' && window.innerWidth >= 768 ? 2 : 1;
+          const next = currentPage + delta * step;
+          if (next < 1) {
+            if (cfg.prevUrl) window.location.href = cfg.prevUrl;
+            return;
+          }
+          if (next > cfg.totalPages) {
+            if (cfg.nextUrl) window.location.href = cfg.nextUrl;
+            return;
+          }
+          updateCounters(next);
+          renderPagedView();
+          window.scrollTo({ top: 0 });
+        }
+
+        // IntersectionObserver for strip mode page tracking
+        if (pages.length > 0 && 'IntersectionObserver' in window) {
+          const io = new IntersectionObserver(
+            (entries) => {
+              if (prefs.layout !== 'strip' || restoring || anchorTarget) return;
+              for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                const idx = Number((entry.target as HTMLElement).dataset.pageIdx || '1');
+                if (idx !== currentPage) updateCounters(idx);
+              }
+            },
+            { rootMargin: '-35% 0px -35% 0px', threshold: 0 },
+          );
+          pages.forEach((p) => io.observe(p));
+        }
+
+        // Cancel scroll-restore anchoring on first manual user interaction
+        const cancelOnManualInput = () => {
+          if (anchorTarget) clearAnchor();
+        };
+        window.addEventListener('wheel', cancelOnManualInput, { passive: true });
+        window.addEventListener('touchstart', cancelOnManualInput, { passive: true });
+        window.addEventListener('pointerdown', cancelOnManualInput, { passive: true });
+
+        // Auto-hide topbar on scroll down, show on scroll up + persist scroll position
+        let lastY = window.scrollY;
+        let scrollFrame = 0;
+        let lastPosSaveAt = 0;
+        window.addEventListener(
+          'scroll',
+          () => {
+            if (scrollFrame) return;
+            scrollFrame = requestAnimationFrame(() => {
+              scrollFrame = 0;
+              const y = window.scrollY;
+              if (prefs.layout !== 'strip') {
+                lastY = y;
+                return;
+              }
+              if (y < 60) setChrome(true);
+              else if (y > lastY + 12) setChrome(false);
+              else if (y < lastY - 12) setChrome(true);
+              lastY = y;
+              if (!restoring && !anchorTarget) {
+                const now = performance.now();
+                if (now - lastPosSaveAt >= 180) {
+                  lastPosSaveAt = now;
+                  const pos = captureStripPosition();
+                  saveScrollPosition(pos);
+                  if (pos.page !== currentPage) updateCounters(pos.page);
+                }
+              }
+            });
+          },
+          { passive: true },
+        );
+
+        // Flush exact reading position before reload or navigation away
+        const flushPosition = () => {
+          if (!restoring) saveScrollPosition();
+        };
+        window.addEventListener('pagehide', flushPosition);
+        window.addEventListener('beforeunload', flushPosition);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') flushPosition();
+        });
+
+        // Tap zones
+        zones.querySelectorAll<HTMLElement>('[data-zone]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const z = btn.dataset.zone;
+            if (z === 'center') {
+              setChrome(!chromeVisible);
+            } else if (z === 'left') {
+              stepPage(prefs.direction === 'rtl' ? 1 : -1);
+            } else if (z === 'right') {
+              stepPage(prefs.direction === 'rtl' ? -1 : 1);
+            }
+          });
+        });
+
+        hudPrevBtn.addEventListener('click', () => stepPage(-1));
+        hudNextBtn.addEventListener('click', () => stepPage(1));
+        hudPageBtn.addEventListener('click', () => setChrome(!chromeVisible));
+
+        // Settings drawer toggles
+        const openDrawer = () => drawer.classList.remove('hidden');
+        const closeDrawer = () => drawer.classList.add('hidden');
+        document.getElementById('reader-settings-btn')?.addEventListener('click', openDrawer);
+        document.getElementById('settings-close-btn')?.addEventListener('click', closeDrawer);
+        document.getElementById('settings-backdrop')?.addEventListener('click', closeDrawer);
+
+        document.querySelectorAll<HTMLElement>('.setting-layout-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            clearAnchor();
+            prefs.layout = btn.dataset.setLayout;
+            renderPagedView();
+            savePrefs();
+            if (prefs.layout === 'strip' && currentPage > 1) {
+              requestAnimationFrame(() =>
+                scrollToSavedPosition({ page: currentPage, offsetRatio: 0, extraY: 0 }),
+              );
+            }
+          });
+        });
+        document.querySelectorAll<HTMLElement>('.setting-dir-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            prefs.direction = btn.dataset.setDirection;
+            renderPagedView();
+            savePrefs();
+          });
+        });
+        document.querySelectorAll<HTMLElement>('.setting-bg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            prefs.bg = btn.dataset.setBg;
+            renderPagedView();
+            savePrefs();
+          });
+        });
+        if (widthSlider && widthLabel) {
+          widthSlider.value = String(prefs.width);
+          widthLabel.textContent = `${prefs.width}px`;
+          widthSlider.addEventListener('input', () => {
+            prefs.width = Number(widthSlider.value);
+            widthLabel.textContent = `${prefs.width}px`;
+            body.style.setProperty('--reader-max-w', `${prefs.width}px`);
+          });
+          widthSlider.addEventListener('change', savePrefs);
+        }
+
+        // Focus mode
+        const toggleFocus = () => {
+          const on = body.getAttribute('data-focus') === '1';
+          body.setAttribute('data-focus', on ? '0' : '1');
+        };
+        document.getElementById('reader-focus-btn')?.addEventListener('click', toggleFocus);
+        document.getElementById('reader-focus-exit')?.addEventListener('click', toggleFocus);
+
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+          const tag = (document.activeElement?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea') return;
+          if (
+            anchorTarget &&
+            ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End'].includes(e.key)
+          ) {
+            clearAnchor();
+          }
+          if (e.key === 'Escape') {
+            closeDrawer();
+            return;
+          }
+          if (e.key === 'f' || e.key === 'F') {
+            toggleFocus();
+          } else if (e.key === 's' || e.key === 'S') {
+            drawer.classList.toggle('hidden');
+          } else if (e.key === 'm' || e.key === 'M') {
+            setChrome(!chromeVisible);
+          } else if (prefs.layout !== 'strip') {
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+              stepPage(prefs.direction === 'rtl' ? -1 : 1);
+            } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+              stepPage(prefs.direction === 'rtl' ? 1 : -1);
+            }
+          }
+        });
+
+        window.addEventListener('resize', renderPagedView);
+
+        // Initial render + restore previous reading position on reload
+        if (pages.length > 0 && 'scrollRestoration' in history) {
+          history.scrollRestoration = 'manual';
+        }
+        const savedPos = readSavedPosition();
+        const initialPage = savedPos ? savedPos.page : 1;
+
+        // Eagerly load the restored page and its immediate neighbors so it appears right away.
+        if (initialPage > 1) {
+          for (let i = Math.max(0, initialPage - 2); i <= Math.min(pages.length - 1, initialPage + 1); i++) {
+            const img = pages[i]?.querySelector<HTMLImageElement>('.reader-page-img');
+            if (img) img.loading = 'eager';
+          }
+        }
+
+        const shouldRestoreStrip =
+          prefs.layout === 'strip' &&
+          savedPos !== null &&
+          (savedPos.page > 1 || savedPos.offsetRatio > 0.01 || savedPos.extraY > 0);
+
+        restoring = shouldRestoreStrip;
+        updateCounters(initialPage, !savedPos);
+        renderPagedView();
+
+        if (shouldRestoreStrip && savedPos) {
+          anchorTarget = savedPos;
+          scrollToSavedPosition(savedPos);
+          requestAnimationFrame(() => {
+            scrollToSavedPosition(savedPos);
+            requestAnimationFrame(() => {
+              restoring = false;
+              lastY = window.scrollY;
+            });
+          });
+          anchorTimer = window.setTimeout(clearAnchor, 3500);
+        }
+
+        // Chapter comments loader + composer
+        const commentsBox = document.getElementById('chapter-comments-box');
+        const commentsList = document.getElementById('comments-list');
+        const commentsStatus = document.getElementById('comments-status');
+        const commentsCount = document.getElementById('comments-count-badge');
+        const composeForm = document.getElementById('comment-compose-form') as HTMLFormElement | null;
+
+        async function loadComments() {
+          if (!commentsBox || !commentsList) return;
+          const sid = commentsBox.dataset.seriesId;
+          const ch = commentsBox.dataset.chapterNumber;
+          if (commentsStatus) commentsStatus.textContent = 'Loading comments...';
+          try {
+            const res = await fetch(`/api/comments?series=${sid}&chapter=${ch}`);
+            if (!res.ok) {
+              if (commentsStatus) commentsStatus.textContent = '';
+              return;
+            }
+            const payload = await res.json();
+            const items = payload.comments || [];
+            if (commentsCount && typeof payload.count === 'number') {
+              commentsCount.textContent = String(payload.count);
+            }
+            if (commentsStatus) commentsStatus.textContent = '';
+            if (items.length === 0) {
+              commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-500">${cfg.strings.noCommentsYet}</li>`;
+              return;
+            }
+            commentsList.innerHTML = items
+              .map((c: any) => {
+                const bodyHtml = c.spoiler
+                  ? `<div class="relative mt-1.5"><p class="text-sm text-zinc-300 blur-sm select-none transition" data-spoiler-text>${escapeHtml(c.body)}</p><button type="button" data-reveal-spoiler class="mt-1 text-xs font-semibold text-accent hover:text-accent-hover cursor-pointer">${cfg.strings.revealSpoiler}</button></div>`
+                  : `<p class="mt-1.5 whitespace-pre-wrap text-sm text-zinc-300">${escapeHtml(c.body)}</p>`;
+                const rawDate = c.created_at || '';
+                const dateHtml = rawDate
+                  ? `<time class="text-zinc-500" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
+                  : '';
+                return `
+                  <li class="py-4">
+                    <div class="flex items-center gap-2 text-xs">
+                      <span class="font-display font-semibold text-white">${escapeHtml(c.author || 'Reader')}</span>
+                      ${dateHtml}
+                    </div>
+                    ${bodyHtml}
+                  </li>
+                `;
+              })
+              .join('');
+
+            commentsList.querySelectorAll<HTMLButtonElement>('[data-reveal-spoiler]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const p = btn.previousElementSibling;
+                p?.classList.remove('blur-sm', 'select-none');
+                btn.remove();
+              });
+            });
+          } catch {
+            if (commentsStatus) commentsStatus.textContent = '';
+          }
+        }
+
+        function escapeHtml(str: string): string {
+          return str
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        if (composeForm && commentsBox) {
+          composeForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const bodyInput = document.getElementById('comment-body-input') as HTMLTextAreaElement;
+            const spoilerInput = document.getElementById('comment-spoiler-input') as HTMLInputElement;
+            const text = bodyInput.value.trim();
+            if (!text) return;
+            const res = await fetch('/api/comments', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                series_id: Number(commentsBox.dataset.seriesId),
+                chapter_number: Number(commentsBox.dataset.chapterNumber),
+                body: text,
+                spoiler: Boolean(spoilerInput?.checked),
+              }),
+            });
+            if (res.ok) {
+              bodyInput.value = '';
+              if (spoilerInput) spoilerInput.checked = false;
+              if (commentsStatus) commentsStatus.textContent = '';
+              loadComments();
+            } else if (commentsStatus) {
+              commentsStatus.textContent = 'Could not post comment.';
+            }
+          });
+        }
+
+        // Lazy-load comments when user scrolls near the comments section
+        if (commentsBox) {
+          if ('IntersectionObserver' in window) {
+            const commentsObserver = new IntersectionObserver(
+              (entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                  commentsObserver.disconnect();
+                  loadComments();
+                }
+              },
+              { rootMargin: '500px 0px', threshold: 0 },
+            );
+            commentsObserver.observe(commentsBox);
+          } else {
+            loadComments();
+          }
+        }
+      }
+    </script>
+  </body>
+</html>

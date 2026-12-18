@@ -1,0 +1,111 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { fetchMeta } from '../lib/api';
+import { resolveLocale, getMessages } from '../i18n';
+
+Astro.response.status = 404;
+const meta = await fetchMeta(Astro.request);
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+---
+
+<BaseLayout title={t.notFound.title} meta={meta} centered={true}>
+  <div class="relative mx-auto w-full max-w-3xl py-4">
+    <!-- Subtle radial manga speedlines behind the page -->
+    <div class="manga-speedlines pointer-events-none absolute -inset-10 opacity-45" aria-hidden="true" />
+
+    <!-- 3-Panel Manga Page Layout (Koma Grid) -->
+    <div class="animate-koma-reveal relative overflow-hidden rounded-2xl border-2 border-white/20 bg-obsidian p-4 sm:p-6 shadow-2xl shadow-black/80">
+      <!-- Page header margin like a printed manga tankobon -->
+      <div class="mb-3 flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-zinc-500">
+        <span>CH. 404</span>
+        <span>{t.notFound.pageMissing}</span>
+      </div>
+
+      <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-12">
+        <!-- Panel 1: Wide Action Speedline Panel -->
+        <div class="relative sm:col-span-7 overflow-hidden rounded-lg border-2 border-white/20 bg-surface p-6 min-h-52 flex flex-col justify-between">
+          <div class="manga-screentone absolute inset-0 opacity-30" aria-hidden="true" />
+          <div class="manga-speedlines absolute inset-0 opacity-60" aria-hidden="true" />
+
+          <!-- Floating Japanese-style manga SFX -->
+          <div
+            class="animate-sfx-float relative z-10 inline-flex w-fit items-center gap-1.5 rounded-md border border-accent bg-obsidian/90 px-2.5 py-1 font-display text-xs font-bold tracking-widest text-accent shadow-lg"
+            aria-hidden="true"
+          >
+            <span>ドドン</span>
+            <span class="text-white">!!</span>
+          </div>
+
+          <div class="relative z-10 mt-6">
+            <p class="font-display text-6xl sm:text-7xl font-black tracking-tighter text-white leading-none">
+              404
+            </p>
+            <p class="mt-2 font-display text-lg font-bold text-zinc-200">
+              {t.notFound.rippedOut}
+            </p>
+          </div>
+        </div>
+
+        <!-- Panel 2: Torn Page Corner Illustration -->
+        <div class="relative sm:col-span-5 overflow-hidden rounded-lg border-2 border-white/20 bg-surface-elevated p-5 flex items-center justify-center min-h-52">
+          <div class="manga-screentone-subtle absolute inset-0" aria-hidden="true" />
+          <svg class="relative h-40 w-40" viewBox="0 0 160 160" fill="none" aria-hidden="true">
+            <!-- Torn manga page -->
+            <path
+              d="M30 16h74l26 26v98l-16-8-14 10-16-9-16 11-16-10-22 8V16z"
+              fill="#111114"
+              stroke="#fafafa"
+              stroke-opacity="0.85"
+              stroke-width="2.5"
+              stroke-linejoin="round"
+            />
+            <!-- Folded corner -->
+            <path
+              d="M104 16v26h26"
+              fill="#18181c"
+              stroke="var(--brand-accent)"
+              stroke-width="2.5"
+              stroke-linejoin="round"
+            />
+            <!-- Inner blank koma boxes -->
+            <rect x="42" y="34" width="50" height="32" rx="2" stroke="#fafafa" stroke-opacity="0.3" stroke-width="1.5" stroke-dasharray="4 3" />
+            <rect x="42" y="74" width="32" height="36" rx="2" fill="var(--brand-accent)" fill-opacity="0.18" stroke="var(--brand-accent)" stroke-width="1.5" />
+            <rect x="80" y="74" width="36" height="36" rx="2" stroke="#fafafa" stroke-opacity="0.3" stroke-width="1.5" />
+            <!-- Dramatic "?!" inside accent panel -->
+            <text x="58" y="98" text-anchor="middle" fill="var(--brand-accent)" font-size="20" font-weight="800" font-family="Space Grotesk, sans-serif">?!</text>
+            <!-- Speed spark lines -->
+            <path d="M16 42l8 4M14 58h9M138 78l10-3M138 94l9 4" stroke="var(--brand-accent)" stroke-width="2.5" stroke-linecap="round" />
+          </svg>
+        </div>
+
+        <!-- Panel 3: Bottom Dialogue Speech Bubble Panel -->
+        <div class="relative sm:col-span-12 overflow-hidden rounded-lg border-2 border-white/20 bg-surface p-5 sm:p-6">
+          <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <!-- Manga Speech Bubble -->
+            <div class="relative max-w-md rounded-2xl border-2 border-white/20 bg-obsidian px-5 py-3.5 text-sm text-zinc-200">
+              <p class="font-medium">
+                {t.notFound.dialogue}
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 shrink-0">
+              <a
+                href="/"
+                class="koma-frame inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-accent-fg"
+              >
+                {t.notFound.backHome}
+              </a>
+              <a
+                href="/series"
+                class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-white/[0.08]"
+              >
+                {t.series.browseTitle} &rarr;
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

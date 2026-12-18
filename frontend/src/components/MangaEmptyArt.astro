@@ -1,0 +1,57 @@
+---
+/**
+ * Custom manga ink-art empty state illustration.
+ * Uses var(--brand-accent) so it adapts to any site theme automatically.
+ */
+interface Props {
+  variant?: 'shelf' | 'search' | 'chapter';
+}
+
+const { variant = 'shelf' } = Astro.props;
+---
+
+<div class="relative mx-auto mb-5 flex h-28 w-36 items-center justify-center" aria-hidden="true">
+  <div class="manga-screentone absolute inset-2 rounded-2xl opacity-35" />
+
+  {variant === 'search' && (
+    <svg class="relative h-24 w-28" viewBox="0 0 120 96" fill="none">
+      <rect x="10" y="10" width="68" height="76" rx="4" fill="#111114" stroke="#f4f4f5" stroke-opacity="0.28" stroke-width="2" />
+      <rect x="18" y="18" width="24" height="28" rx="2" fill="var(--brand-accent)" fill-opacity="0.18" stroke="#f4f4f5" stroke-opacity="0.25" stroke-width="1.5" />
+      <rect x="46" y="18" width="24" height="16" rx="2" stroke="#f4f4f5" stroke-opacity="0.22" stroke-width="1.5" />
+      <rect x="46" y="38" width="24" height="38" rx="2" stroke="#f4f4f5" stroke-opacity="0.22" stroke-width="1.5" />
+      <rect x="18" y="50" width="24" height="26" rx="2" stroke="#f4f4f5" stroke-opacity="0.22" stroke-width="1.5" />
+      <circle cx="76" cy="52" r="20" fill="#09090b" stroke="var(--brand-accent)" stroke-width="2.5" />
+      <path d="M90 66l15 15" stroke="var(--brand-accent)" stroke-width="4" stroke-linecap="round" />
+      <path d="M70 46c2-3 5-4 8-4" stroke="#fafafa" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round" />
+      <text x="76" y="57" text-anchor="middle" fill="#f4f4f5" font-size="14" font-weight="700" font-family="Space Grotesk, sans-serif">?</text>
+    </svg>
+  )}
+
+  {variant === 'chapter' && (
+    <svg class="relative h-24 w-28" viewBox="0 0 120 96" fill="none">
+      <rect x="22" y="8" width="62" height="80" rx="4" fill="#111114" stroke="#f4f4f5" stroke-opacity="0.3" stroke-width="2" />
+      <line x1="30" y1="22" x2="76" y2="22" stroke="#f4f4f5" stroke-opacity="0.2" stroke-width="1.5" stroke-dasharray="4 3" />
+      <rect x="30" y="30" width="46" height="24" rx="2" stroke="#f4f4f5" stroke-opacity="0.25" stroke-width="1.5" />
+      <rect x="30" y="60" width="21" height="20" rx="2" stroke="#f4f4f5" stroke-opacity="0.2" stroke-width="1.5" />
+      <rect x="55" y="60" width="21" height="20" rx="2" fill="var(--brand-accent)" fill-opacity="0.16" stroke="var(--brand-accent)" stroke-opacity="0.6" stroke-width="1.5" />
+      <path d="M98 18l8 8-22 28-10 3 3-10 21-29z" fill="#18181c" stroke="var(--brand-accent)" stroke-width="2" stroke-linejoin="round" />
+      <circle cx="84" cy="46" r="2" fill="var(--brand-accent)" />
+    </svg>
+  )}
+
+  {variant === 'shelf' && (
+    <svg class="relative h-24 w-28" viewBox="0 0 120 96" fill="none">
+      <rect x="14" y="64" width="88" height="18" rx="3" fill="#111114" stroke="#f4f4f5" stroke-opacity="0.28" stroke-width="2" />
+      <line x1="26" y1="64" x2="26" y2="82" stroke="#f4f4f5" stroke-opacity="0.25" stroke-width="1.5" />
+      <line x1="88" y1="69" x2="98" y2="69" stroke="#f4f4f5" stroke-opacity="0.2" stroke-width="1.5" />
+      <line x1="88" y1="74" x2="98" y2="74" stroke="#f4f4f5" stroke-opacity="0.2" stroke-width="1.5" />
+      <rect x="20" y="44" width="82" height="18" rx="3" fill="#18181c" stroke="#f4f4f5" stroke-opacity="0.32" stroke-width="2" />
+      <rect x="28" y="44" width="6" height="18" fill="var(--brand-accent)" fill-opacity="0.7" />
+      <g transform="rotate(-7 58 32)">
+        <rect x="22" y="22" width="74" height="18" rx="3" fill="#111114" stroke="var(--brand-accent)" stroke-width="2" />
+        <line x1="34" y1="22" x2="34" y2="40" stroke="var(--brand-accent)" stroke-opacity="0.6" stroke-width="1.5" />
+        <circle cx="62" cy="31" r="3" fill="var(--brand-accent)" />
+      </g>
+    </svg>
+  )}
+</div>

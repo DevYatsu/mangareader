@@ -1,0 +1,33 @@
+---
+/**
+ * Manga-styled section header with a sharp ink-slash accent bar.
+ */
+interface Props {
+  title: string;
+  href?: string;
+  linkLabel?: string;
+}
+
+const { title, href, linkLabel } = Astro.props;
+---
+
+<div class="flex items-end justify-between gap-4">
+  <div class="flex items-center gap-3">
+    <span
+      class="inline-block h-6 w-1.5 -skew-x-12 rounded-xs bg-accent"
+      aria-hidden="true"
+    />
+    <h2 class="font-display text-2xl font-bold tracking-tight text-white">
+      {title}
+    </h2>
+  </div>
+  {href && linkLabel && (
+    <a
+      href={href}
+      class="group inline-flex items-center gap-1 text-sm font-medium text-accent transition hover:text-accent-hover"
+    >
+      <span>{linkLabel}</span>
+      <span class="transition-transform group-hover:translate-x-0.5" aria-hidden="true">&rarr;</span>
+    </a>
+  )}
+</div>

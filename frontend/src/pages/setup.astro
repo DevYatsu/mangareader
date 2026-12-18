@@ -1,0 +1,184 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { fetchMeta } from '../lib/api';
+
+const meta = await fetchMeta(Astro.request);
+
+if (!meta.needs_setup) {
+  return Astro.redirect(meta.user?.role === 'admin' ? '/admin' : '/');
+}
+
+const token = Astro.url.searchParams.get('token') ?? '';
+---
+
+<BaseLayout title="Initial Admin Setup" meta={meta} centered={true}>
+  <div class="mx-auto w-full max-w-md py-4">
+    <div class="rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-8 shadow-2xl shadow-black/60">
+      <div class="mb-6">
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white">Initial Admin Setup</h1>
+        <p class="mt-2 text-sm text-zinc-400">
+          Create the first administrator account. The one-time setup token is printed in the backend server logs.
+        </p>
+      </div>
+
+      <div
+        id="setup-error"
+        role="alert"
+        class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+      />
+
+      <form id="setup-form" class="space-y-4">
+        <div class="space-y-1.5">
+          <label for="setup-token" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Setup Token
+          </label>
+          <input
+            id="setup-token"
+            name="token"
+            type="text"
+            required
+            autocomplete="off"
+            value={token}
+            placeholder="Paste the token from server logs"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft font-mono"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="setup-name" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Display Name
+          </label>
+          <input
+            id="setup-name"
+            name="name"
+            type="text"
+            required
+            autocomplete="name"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="setup-email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Email
+          </label>
+          <input
+            id="setup-email"
+            name="email"
+            type="email"
+            required
+            autocomplete="email"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="setup-password" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Password
+          </label>
+          <input
+            id="setup-password"
+            name="password"
+            type="password"
+            required
+            minlength="8"
+            autocomplete="new-password"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="setup-confirm" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Confirm Password
+          </label>
+          <input
+            id="setup-confirm"
+            name="confirm"
+            type="password"
+            required
+            minlength="8"
+            autocomplete="new-password"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+          />
+        </div>
+
+        <button
+          id="setup-submit"
+          type="submit"
+          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+        >
+          Create Admin Account
+        </button>
+      </form>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const form = document.getElementById('setup-form') as HTMLFormElement | null;
+  const errBox = document.getElementById('setup-error');
+  const submitBtn = document.getElementById('setup-submit') as HTMLButtonElement | null;
+
+  if (form && errBox && submitBtn) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+
+      const token = (document.getElementById('setup-token') as HTMLInputElement).value.trim();
+      const name = (document.getElementById('setup-name') as HTMLInputElement).value.trim();
+      const email = (document.getElementById('setup-email') as HTMLInputElement).value.trim();
+      const password = (document.getElementById('setup-password') as HTMLInputElement).value;
+      const confirm = (document.getElementById('setup-confirm') as HTMLInputElement).value;
+
+      if (!token) {
+        errBox.textContent = 'Setup token is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!name) {
+        errBox.textContent = 'Display name is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!email.includes('@') || !email.includes('.')) {
+        errBox.textContent = 'Please enter a valid email address.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (password.length < 8) {
+        errBox.textContent = 'Password must be at least 8 characters.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (password !== confirm) {
+        errBox.textContent = 'Passwords do not match.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creating account...';
+
+      try {
+        const res = await fetch('/api/v1/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token, name, email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.href = '/admin';
+          return;
+        }
+        errBox.textContent = data.error || 'Setup failed. Please check your inputs.';
+        errBox.classList.remove('hidden');
+      } catch {
+        errBox.textContent = 'Unable to reach the server.';
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Create Admin Account';
+      }
+    });
+  }
+</script>

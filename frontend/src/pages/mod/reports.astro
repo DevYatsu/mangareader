@@ -1,0 +1,110 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+import { formatChapter } from '../../lib/time';
+import { getMessages, resolveLocale } from '../../i18n';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'moderator' && meta.user.role !== 'admin') {
+  return Astro.redirect('/');
+}
+
+const locale = resolveLocale(Astro.request, meta.user.locale);
+const t = getMessages(locale);
+
+interface ReportItem {
+  comment_id: number;
+  series_title: string;
+  chapter_number: number;
+  chapter_href: string | null;
+  author_id: number;
+  author_name: string;
+  body: string;
+  report_count: number;
+  reasons: string[];
+}
+
+const res = await apiFetch<{ reports: ReportItem[] }>('/api/v1/mod/reports', Astro.request);
+const reports = res.data?.reports ?? [];
+---
+
+<BaseLayout title={t.admin.moderationQueue} meta={meta} activeNav="moderation">
+  <div class="space-y-6">
+    <div class="flex items-center gap-3">
+      <span class="inline-block h-6 w-1.5 -skew-x-12 rounded-xs bg-accent" aria-hidden="true" />
+      <h1 class="font-display text-3xl font-bold tracking-tight text-white">{t.admin.moderationQueue}</h1>
+    </div>
+
+    {reports.length === 0 ? (
+      <div class="rounded-2xl border border-dashed border-white/10 bg-surface/50 py-16 text-center text-sm text-zinc-400">
+        {t.admin.nothingToReview}
+      </div>
+    ) : (
+      <div class="space-y-4">
+        {reports.map((r) => (
+          <article class="rounded-2xl border border-white/[0.08] bg-surface p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+              <div>
+                <span class="font-display font-bold text-white">{r.author_name}</span>
+                <span class="mx-1.5">·</span>
+                <span>{r.series_title} — Ch. {formatChapter(r.chapter_number)}</span>
+                <span class="mx-1.5">·</span>
+                <span class="text-accent font-semibold">{r.report_count} {r.report_count === 1 ? 'report' : 'reports'}</span>
+              </div>
+              {r.chapter_href && (
+                <a href={r.chapter_href} class="text-accent hover:text-accent-hover font-semibold">
+                  {t.admin.openChapter} &rarr;
+                </a>
+              )}
+            </div>
+
+            <blockquote class="border-l-2 border-accent bg-obsidian/70 px-4 py-3 text-sm whitespace-pre-wrap text-zinc-200 rounded-r-xl">
+              {r.body}
+            </blockquote>
+
+            {r.reasons.length > 0 && (
+              <div class="flex flex-wrap gap-1.5">
+                {r.reasons.map((reason) => (
+                  <span class="rounded-md bg-white/[0.06] px-2 py-0.5 text-xs text-zinc-300">{reason}</span>
+                ))}
+              </div>
+            )}
+
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-hide-comment={r.comment_id}
+                class="rounded-xl bg-red-500/20 border border-red-500/35 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/30 cursor-pointer"
+              >
+                {t.admin.hideComment}
+              </button>
+              <button
+                type="button"
+                data-dismiss-comment={r.comment_id}
+                class="rounded-xl border border-white/10 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-white/25 hover:text-white cursor-pointer"
+              >
+                {t.admin.dismissReport}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+    )}
+  </div>
+</BaseLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-hide-comment]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await fetch(`/api/v1/mod/comments/${btn.dataset.hideComment}/hide`, { method: 'POST' });
+      if (res.ok) location.reload();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-dismiss-comment]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await fetch(`/api/v1/mod/comments/${btn.dataset.dismissComment}/dismiss`, { method: 'POST' });
+      if (res.ok) location.reload();
+    });
+  });
+</script>

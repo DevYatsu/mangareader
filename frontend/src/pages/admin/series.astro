@@ -1,0 +1,731 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+const q = Astro.url.searchParams.get('q')?.trim() || '';
+const filter = Astro.url.searchParams.get('filter')?.trim() || 'all';
+interface AdminSeriesItem {
+  id: number;
+  title: string;
+  hidden: boolean;
+  title_locked: boolean;
+  chapter_count: number;
+  manga_count: number;
+  cover_url?: string | null;
+}
+const res = await apiFetch<{ series: AdminSeriesItem[] }>(
+  `/api/v1/admin/series${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+  Astro.request,
+);
+let rows = res.data?.series ?? [];
+if (filter === 'visible') rows = rows.filter((s) => !s.hidden);
+if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
+---
+
+<AdminLayout title="Series" meta={meta} activeTab="series">
+  <form slot="actions" method="get" action="/admin/series" class="flex items-center gap-2">
+    <input type="hidden" name="filter" value={filter} />
+    <label for="series-search" class="sr-only">Search series by title</label>
+    <input
+      id="series-search"
+      type="search"
+      name="q"
+      value={q}
+      placeholder="Series title"
+      class="w-40 rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none sm:w-56"
+    />
+    <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
+      Search
+    </button>
+  </form>
+
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-1 rounded-lg border border-white/10 bg-obsidian p-1">
+        {(['all', 'visible', 'hidden'] as const).map((f) => (
+          <a
+            href={`/admin/series?filter=${f}${q ? `&q=${encodeURIComponent(q)}` : ''}`}
+            class:list={[
+              'rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
+              filter === f
+                ? 'bg-accent-soft text-accent'
+                : 'text-zinc-400 hover:text-zinc-100',
+            ]}
+          >
+            {f === 'all' ? 'All' : f === 'visible' ? 'Visible' : 'Hidden'}
+          </a>
+        ))}
+      </div>
+      <div class="flex items-center gap-3">
+        <p class="text-xs font-medium text-zinc-500 tabular-nums">{rows.length} series shown</p>
+        {(q || filter !== 'all') && (
+          <a href="/admin/series" class="text-xs font-medium text-accent hover:underline">Clear filters</a>
+        )}
+      </div>
+    </div>
+
+    {rows.length === 0 ? (
+      <div class="rounded-xl border border-dashed border-white/10 bg-surface p-10 text-center">
+        <h2 class="text-sm font-semibold text-white">No series found</h2>
+        <p class="mt-2 text-sm text-zinc-400">Try a different title or clear the filters.</p>
+        <a href="/admin/series" class="mt-4 inline-block text-sm font-medium text-accent hover:underline">Clear filters</a>
+      </div>
+    ) : (
+      <div class="grid gap-3">
+        {rows.map((s) => (
+          <article class="rounded-xl border border-white/[0.08] bg-surface" data-series-card={s.id}>
+            <div class="flex items-start gap-4 p-4">
+              <a href={`/series/${s.id}`} class="shrink-0">
+                {s.cover_url ? (
+                  <img
+                    src={s.cover_url}
+                    alt=""
+                    class="aspect-[2/3] w-12 rounded-lg object-cover"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div class="flex aspect-[2/3] w-12 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-600">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <path d="m21 15-5-5L5 21" />
+                    </svg>
+                  </div>
+                )}
+              </a>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <a href={`/series/${s.id}`} class="truncate text-sm font-semibold text-white transition-colors hover:text-accent">{s.title}</a>
+                  <span class="font-mono text-xs text-zinc-500 tabular-nums">#{s.id}</span>
+                  {s.hidden ? (
+                    <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">Hidden</span>
+                  ) : (
+                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">Visible</span>
+                  )}
+                  {s.title_locked && (
+                    <span class="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs font-medium text-zinc-400">Title locked</span>
+                  )}
+                </div>
+                <dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  <div class="flex gap-1.5">
+                    <dt class="text-zinc-500">Chapters</dt>
+                    <dd class="font-medium text-zinc-300 tabular-nums">{s.chapter_count}</dd>
+                  </div>
+                  <div class="flex gap-1.5">
+                    <dt class="text-zinc-500">Sources</dt>
+                    <dd class="font-medium text-zinc-300 tabular-nums">{s.manga_count}</dd>
+                  </div>
+                </dl>
+              </div>
+              <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-action="rename"
+                  data-id={s.id}
+                  data-title={s.title}
+                  class="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-white/20 hover:text-white cursor-pointer"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  data-action="cover"
+                  data-id={s.id}
+                  data-title={s.title}
+                  data-cover={s.cover_url ?? ''}
+                  class="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-white/20 hover:text-white cursor-pointer"
+                >
+                  Cover
+                </button>
+                <button
+                  type="button"
+                  data-action="merge"
+                  data-id={s.id}
+                  data-title={s.title}
+                  data-chapters={s.chapter_count}
+                  data-cover={s.cover_url ?? ''}
+                  class="rounded-lg border border-accent-border px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft cursor-pointer"
+                >
+                  Merge
+                </button>
+                <button
+                  type="button"
+                  data-hide-id={s.id}
+                  data-hidden={s.hidden ? '1' : '0'}
+                  class:list={[
+                    'rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 cursor-pointer',
+                    s.hidden
+                      ? 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10'
+                      : 'border-white/10 text-zinc-300 hover:border-amber-500/40 hover:text-amber-300',
+                  ]}
+                >
+                  {s.hidden ? 'Unhide' : 'Hide'}
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    )}
+  </div>
+</AdminLayout>
+
+<!-- Cover modal -->
+<div id="cover-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="cover-modal-title">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" data-modal-close></div>
+  <div class="absolute inset-0 flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <h2 id="cover-modal-title" class="text-sm font-semibold text-white">Set cover</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="p-5">
+        <p id="cover-modal-series" class="mb-4 text-xs text-zinc-400"></p>
+
+        <div class="mb-4 flex gap-1 rounded-lg border border-white/10 bg-surface p-1">
+          <button type="button" data-cover-tab="upload" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">Upload</button>
+          <button type="button" data-cover-tab="url" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">Image URL</button>
+        </div>
+
+        <div data-cover-panel="upload">
+          <div
+            id="cover-dropzone"
+            class="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-white/15 bg-surface px-6 py-8 text-center transition-colors cursor-pointer hover:border-accent/40"
+          >
+            <svg class="mb-3 h-8 w-8 text-zinc-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <p class="text-sm font-medium text-zinc-300">Drag & drop an image</p>
+            <p class="mt-1 text-xs text-zinc-500">or click to browse · JPG, PNG, WebP, GIF, AVIF · max 8 MiB</p>
+            <input type="file" id="cover-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden" />
+          </div>
+          <div id="cover-preview-wrap" class="mt-4 hidden">
+            <div class="flex items-start gap-4">
+              <img id="cover-preview" alt="Cover preview" class="aspect-[2/3] w-20 rounded-lg object-cover" />
+              <div class="min-w-0 flex-1">
+                <p id="cover-file-name" class="truncate text-xs font-medium text-zinc-300"></p>
+                <p id="cover-file-size" class="mt-0.5 text-xs text-zinc-500"></p>
+                <button type="button" id="cover-clear-file" class="mt-2 text-xs font-medium text-accent hover:underline cursor-pointer">Remove</button>
+              </div>
+            </div>
+          </div>
+          <p id="cover-upload-error" class="mt-3 hidden text-xs text-red-400"></p>
+          <button type="button" id="cover-upload-btn" disabled class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+            Upload & Save
+          </button>
+        </div>
+
+        <div data-cover-panel="url" class="hidden">
+          <label for="cover-url-input" class="block text-xs font-medium text-zinc-300">Cover image URL</label>
+          <input
+            id="cover-url-input"
+            type="url"
+            placeholder="https://example.com/cover.jpg"
+            class="mt-2 w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-accent focus:outline-none"
+          />
+          <div id="cover-url-preview-wrap" class="mt-3 hidden">
+            <img id="cover-url-preview" alt="URL preview" class="aspect-[2/3] w-20 rounded-lg object-cover" />
+          </div>
+          <p id="cover-url-error" class="mt-3 hidden text-xs text-red-400"></p>
+          <button type="button" id="cover-url-save-btn" class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
+            Save URL
+          </button>
+        </div>
+
+        <div class="mt-4 border-t border-white/[0.06] pt-4">
+          <button type="button" id="cover-reset-btn" class="w-full rounded-lg border border-white/10 px-4 py-2 text-sm font-medium text-zinc-400 transition-colors hover:border-white/20 hover:text-zinc-200 cursor-pointer">
+            Reset to automatic cover
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Merge modal -->
+<div id="merge-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="merge-modal-title">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" data-modal-close></div>
+  <div class="absolute inset-0 flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <h2 id="merge-modal-title" class="text-sm font-semibold text-white">Merge series</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="p-5">
+        <p class="mb-4 text-xs leading-relaxed text-zinc-400">
+          The source series will be merged into the destination and removed. Chapters, bookmarks, and comments move to the destination.
+        </p>
+
+        <div class="mb-4">
+          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">From (will be removed)</p>
+          <div id="merge-source" class="flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3">
+            <div id="merge-source-cover" class="shrink-0"></div>
+            <div class="min-w-0">
+              <p id="merge-source-title" class="truncate text-sm font-semibold text-white"></p>
+              <p id="merge-source-meta" class="mt-0.5 text-xs text-zinc-500"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Into (destination)</p>
+          <input
+            id="merge-search"
+            type="search"
+            placeholder="Search for destination series…"
+            class="w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-accent focus:outline-none"
+          />
+          <div id="merge-results" class="mt-2 max-h-48 space-y-1 overflow-y-auto"></div>
+        </div>
+
+        <div id="merge-summary" class="mb-4 hidden">
+          <div class="flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3">
+            <div id="merge-target-cover" class="shrink-0"></div>
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Destination</p>
+              <p id="merge-target-title" class="truncate text-sm font-semibold text-white"></p>
+              <p id="merge-target-meta" class="mt-0.5 text-xs text-zinc-500"></p>
+            </div>
+          </div>
+        </div>
+
+        <p id="merge-error" class="mb-3 hidden text-xs text-red-400"></p>
+        <button type="button" id="merge-confirm-btn" disabled class="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+          Confirm Merge
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Rename modal -->
+<div id="rename-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="rename-modal-title">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" data-modal-close></div>
+  <div class="absolute inset-0 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <h2 id="rename-modal-title" class="text-sm font-semibold text-white">Rename series</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="p-5">
+        <label for="rename-input" class="block text-xs font-medium text-zinc-300">New title</label>
+        <input
+          id="rename-input"
+          type="text"
+          maxlength="200"
+          class="mt-2 w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-zinc-100 focus:border-accent focus:outline-none"
+        />
+        <p id="rename-error" class="mt-2 hidden text-xs text-red-400"></p>
+        <button type="button" id="rename-save-btn" class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
+          Save title
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
+
+  // ── Modal infrastructure ──
+  const modals = ['cover-modal', 'merge-modal', 'rename-modal'];
+  function openModal(id: string) {
+    modals.forEach((m) => document.getElementById(m)?.classList.add('hidden'));
+    document.getElementById(id)?.classList.remove('hidden');
+  }
+  function closeModals() {
+    modals.forEach((m) => document.getElementById(m)?.classList.add('hidden'));
+  }
+  document.querySelectorAll('[data-modal-close]').forEach((el) => {
+    el.addEventListener('click', closeModals);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModals();
+  });
+
+  // ── API helpers ──
+  async function apiPost(path: string, body: unknown) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  }
+
+  async function apiPostRaw(path: string, bytes: Blob) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  }
+
+  // ── Hide / Unhide ──
+  document.querySelectorAll<HTMLButtonElement>('[data-hide-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const currentlyHidden = btn.dataset.hidden === '1';
+      btn.disabled = true;
+      const { ok, data } = await apiPost(`/api/v1/admin/series/${btn.dataset.hideId}`, {
+        action: 'hide',
+        hidden: !currentlyHidden,
+      });
+      if (ok) {
+        toast('Series updated');
+        setTimeout(() => location.reload(), 400);
+      } else {
+        toast(data.error || 'Action failed', 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  // ── Rename modal ──
+  let renameId: string | null = null;
+  const renameInput = document.getElementById('rename-input') as HTMLInputElement;
+  const renameError = document.getElementById('rename-error')!;
+
+  document.querySelectorAll<HTMLButtonElement>('[data-action="rename"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      renameId = btn.dataset.id!;
+      renameInput.value = btn.dataset.title!;
+      renameError.classList.add('hidden');
+      openModal('rename-modal');
+      setTimeout(() => renameInput.focus(), 50);
+    });
+  });
+
+  document.getElementById('rename-save-btn')!.addEventListener('click', async () => {
+    if (!renameId) return;
+    const title = renameInput.value.trim();
+    if (!title) {
+      renameError.textContent = 'Title cannot be empty.';
+      renameError.classList.remove('hidden');
+      return;
+    }
+    const btn = document.getElementById('rename-save-btn') as HTMLButtonElement;
+    btn.disabled = true;
+    const { ok, data } = await apiPost(`/api/v1/admin/series/${renameId}`, { action: 'rename', title });
+    btn.disabled = false;
+    if (ok) {
+      toast('Series renamed');
+      closeModals();
+      setTimeout(() => location.reload(), 400);
+    } else {
+      renameError.textContent = data.error || 'Failed to rename.';
+      renameError.classList.remove('hidden');
+    }
+  });
+
+  renameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('rename-save-btn')!.click();
+    }
+  });
+
+  // ── Cover modal ──
+  let coverId: string | null = null;
+  let coverFile: File | null = null;
+
+  const dropzone = document.getElementById('cover-dropzone')!;
+  const fileInput = document.getElementById('cover-file-input') as HTMLInputElement;
+  const previewWrap = document.getElementById('cover-preview-wrap')!;
+  const previewImg = document.getElementById('cover-preview') as HTMLImageElement;
+  const fileName = document.getElementById('cover-file-name')!;
+  const fileSize = document.getElementById('cover-file-size')!;
+  const uploadError = document.getElementById('cover-upload-error')!;
+  const uploadBtn = document.getElementById('cover-upload-btn') as HTMLButtonElement;
+  const urlInput = document.getElementById('cover-url-input') as HTMLInputElement;
+  const urlPreviewWrap = document.getElementById('cover-url-preview-wrap')!;
+  const urlPreview = document.getElementById('cover-url-preview') as HTMLImageElement;
+  const urlError = document.getElementById('cover-url-error')!;
+  const urlSaveBtn = document.getElementById('cover-url-save-btn') as HTMLButtonElement;
+
+  const MAX_SIZE = 8 * 1024 * 1024;
+
+  function setCoverTab(tab: 'upload' | 'url') {
+    document.querySelectorAll('.cover-tab').forEach((el) => {
+      const isActive = el.getAttribute('data-cover-tab') === tab;
+      el.classList.toggle('bg-accent-soft', isActive);
+      el.classList.toggle('text-accent', isActive);
+      el.classList.toggle('text-zinc-400', !isActive);
+    });
+    document.querySelectorAll('[data-cover-panel]').forEach((el) => {
+      el.classList.toggle('hidden', el.getAttribute('data-cover-panel') !== tab);
+    });
+  }
+
+  document.querySelectorAll('.cover-tab').forEach((el) => {
+    el.addEventListener('click', () => setCoverTab(el.getAttribute('data-cover-tab') as 'upload' | 'url'));
+  });
+
+  function formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
+  function selectFile(file: File) {
+    uploadError.classList.add('hidden');
+    if (file.size > MAX_SIZE) {
+      uploadError.textContent = `File is too large (${formatSize(file.size)}). Maximum is 8 MiB.`;
+      uploadError.classList.remove('hidden');
+      return;
+    }
+    coverFile = file;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      previewImg.src = e.target?.result as string;
+      previewWrap.classList.remove('hidden');
+    };
+    reader.readAsDataURL(file);
+    fileName.textContent = file.name;
+    fileSize.textContent = formatSize(file.size);
+    uploadBtn.disabled = false;
+  }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('border-accent/60', 'bg-accent-soft/20');
+  });
+  dropzone.addEventListener('dragleave', () => {
+    dropzone.classList.remove('border-accent/60', 'bg-accent-soft/20');
+  });
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('border-accent/60', 'bg-accent-soft/20');
+    const file = e.dataTransfer?.files[0];
+    if (file) selectFile(file);
+  });
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (file) selectFile(file);
+  });
+
+  document.getElementById('cover-clear-file')!.addEventListener('click', () => {
+    coverFile = null;
+    fileInput.value = '';
+    previewWrap.classList.add('hidden');
+    uploadBtn.disabled = true;
+  });
+
+  uploadBtn.addEventListener('click', async () => {
+    if (!coverId || !coverFile) return;
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = 'Uploading…';
+    uploadError.classList.add('hidden');
+    const { ok, data } = await apiPostRaw(`/api/v1/admin/series/${coverId}/cover`, coverFile);
+    uploadBtn.textContent = 'Upload & Save';
+    if (ok) {
+      toast('Cover uploaded');
+      closeModals();
+      setTimeout(() => location.reload(), 400);
+    } else {
+      uploadError.textContent = data.error || 'Upload failed.';
+      uploadError.classList.remove('hidden');
+      uploadBtn.disabled = false;
+    }
+  });
+
+  // URL tab
+  let urlPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+  urlInput.addEventListener('input', () => {
+    if (urlPreviewTimer) clearTimeout(urlPreviewTimer);
+    urlError.classList.add('hidden');
+    const url = urlInput.value.trim();
+    if (!url) {
+      urlPreviewWrap.classList.add('hidden');
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('/img/cover/')) {
+      urlPreviewWrap.classList.add('hidden');
+      return;
+    }
+    urlPreviewTimer = setTimeout(() => {
+      urlPreview.src = url;
+      urlPreviewWrap.classList.remove('hidden');
+    }, 300);
+  });
+
+  urlSaveBtn.addEventListener('click', async () => {
+    if (!coverId) return;
+    const url = urlInput.value.trim();
+    if (url && !url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('/img/cover/')) {
+      urlError.textContent = 'URL must start with http://, https://, or /img/cover/';
+      urlError.classList.remove('hidden');
+      return;
+    }
+    urlSaveBtn.disabled = true;
+    const { ok, data } = await apiPost(`/api/v1/admin/series/${coverId}`, { action: 'cover', cover_url: url });
+    urlSaveBtn.disabled = false;
+    if (ok) {
+      toast('Cover URL saved');
+      closeModals();
+      setTimeout(() => location.reload(), 400);
+    } else {
+      urlError.textContent = data.error || 'Failed to save.';
+      urlError.classList.remove('hidden');
+    }
+  });
+
+  document.getElementById('cover-reset-btn')!.addEventListener('click', async () => {
+    if (!coverId) return;
+    const { ok } = await apiPost(`/api/v1/admin/series/${coverId}`, { action: 'cover', cover_url: '' });
+    if (ok) {
+      toast('Cover reset to automatic');
+      closeModals();
+      setTimeout(() => location.reload(), 400);
+    } else {
+      toast('Failed to reset cover', 'error');
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-action="cover"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      coverId = btn.dataset.id!;
+      coverFile = null;
+      fileInput.value = '';
+      previewWrap.classList.add('hidden');
+      uploadBtn.disabled = true;
+      uploadError.classList.add('hidden');
+      urlError.classList.add('hidden');
+      urlPreviewWrap.classList.add('hidden');
+      urlInput.value = btn.dataset.cover || '';
+      document.getElementById('cover-modal-series')!.textContent = btn.dataset.title || '';
+      setCoverTab('upload');
+      openModal('cover-modal');
+    });
+  });
+
+  // ── Merge modal ──
+  let mergeSourceId: string | null = null;
+  let mergeTargetId: number | null = null;
+  let mergeSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const mergeSearch = document.getElementById('merge-search') as HTMLInputElement;
+  const mergeResults = document.getElementById('merge-results')!;
+  const mergeSummary = document.getElementById('merge-summary')!;
+  const mergeConfirmBtn = document.getElementById('merge-confirm-btn') as HTMLButtonElement;
+  const mergeError = document.getElementById('merge-error')!;
+
+  function coverThumbHtml(url: string | null | undefined): string {
+    if (url) {
+      return `<img src="${url}" alt="" class="aspect-[2/3] w-10 rounded-lg object-cover" />`;
+    }
+    return `<div class="flex aspect-[2/3] w-10 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-600">
+      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></svg>
+    </div>`;
+  }
+
+  async function searchMergeTargets(query: string) {
+    mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-zinc-500">Searching…</p>';
+    try {
+      const res = await fetch(`/api/v1/admin/series?q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      const items: any[] = (data.series || []).filter((s: any) => String(s.id) !== mergeSourceId);
+      if (items.length === 0) {
+        mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-zinc-500">No series found.</p>';
+        return;
+      }
+      mergeResults.innerHTML = items
+        .map(
+          (s) => `
+          <button type="button" data-merge-target="${s.id}" class="flex w-full items-center gap-3 rounded-lg border border-white/[0.06] bg-surface p-2.5 text-left transition-colors hover:border-accent/40 hover:bg-accent-soft/10 cursor-pointer">
+            ${coverThumbHtml(s.cover_url)}
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-medium text-white">${escapeHtml(s.title)}</p>
+              <p class="mt-0.5 text-xs text-zinc-500">#${s.id} · ${s.chapter_count} chapters</p>
+            </div>
+          </button>`,
+        )
+        .join('');
+      mergeResults.querySelectorAll('[data-merge-target]').forEach((el) => {
+        el.addEventListener('click', () => selectMergeTarget(el.getAttribute('data-merge-target')!, items));
+      });
+    } catch {
+      mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-red-400">Search failed.</p>';
+    }
+  }
+
+  function escapeHtml(s: string): string {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function selectMergeTarget(id: string, items: any[]) {
+    const target = items.find((s) => String(s.id) === id);
+    if (!target) return;
+    mergeTargetId = target.id;
+    document.getElementById('merge-target-cover')!.innerHTML = coverThumbHtml(target.cover_url);
+    document.getElementById('merge-target-title')!.textContent = target.title;
+    document.getElementById('merge-target-meta')!.textContent = `#${target.id} · ${target.chapter_count} chapters`;
+    mergeSummary.classList.remove('hidden');
+    mergeConfirmBtn.disabled = false;
+    mergeError.classList.add('hidden');
+    mergeResults.querySelectorAll('[data-merge-target]').forEach((el) => {
+      el.classList.toggle('border-accent', el.getAttribute('data-merge-target') === id);
+    });
+  }
+
+  mergeSearch.addEventListener('input', () => {
+    if (mergeSearchTimer) clearTimeout(mergeSearchTimer);
+    mergeSearchTimer = setTimeout(() => searchMergeTargets(mergeSearch.value.trim()), 200);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-action="merge"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mergeSourceId = btn.dataset.id!;
+      mergeTargetId = null;
+      mergeSearch.value = '';
+      mergeResults.innerHTML = '';
+      mergeSummary.classList.add('hidden');
+      mergeConfirmBtn.disabled = true;
+      mergeError.classList.add('hidden');
+      document.getElementById('merge-source-cover')!.innerHTML = coverThumbHtml(btn.dataset.cover || null);
+      document.getElementById('merge-source-title')!.textContent = btn.dataset.title || '';
+      document.getElementById('merge-source-meta')!.textContent = `#${btn.dataset.id} · ${btn.dataset.chapters} chapters`;
+      openModal('merge-modal');
+      setTimeout(() => mergeSearch.focus(), 50);
+      searchMergeTargets('');
+    });
+  });
+
+  mergeConfirmBtn.addEventListener('click', async () => {
+    if (!mergeSourceId || !mergeTargetId) return;
+    mergeConfirmBtn.disabled = true;
+    mergeConfirmBtn.textContent = 'Merging…';
+    const { ok, data } = await apiPost(`/api/v1/admin/series/${mergeSourceId}`, {
+      action: 'merge',
+      into: mergeTargetId,
+    });
+    mergeConfirmBtn.textContent = 'Confirm Merge';
+    if (ok) {
+      toast('Series merged');
+      closeModals();
+      setTimeout(() => location.reload(), 400);
+    } else {
+      mergeError.textContent = data.error || 'Merge failed.';
+      mergeError.classList.remove('hidden');
+      mergeConfirmBtn.disabled = false;
+    }
+  });
+
+  // Initialize cover tab styling
+  setCoverTab('upload');
+</script>

@@ -1,0 +1,72 @@
+---
+interface Props {
+  href: string;
+  title: string;
+  coverUrl?: string | null;
+  badge?: string | null;
+  subtitle?: string | null;
+  progressPercent?: number | null;
+  eager?: boolean;
+}
+
+const { href, title, coverUrl, badge, subtitle, progressPercent, eager = false } = Astro.props;
+const initial = (title || '?').trim().charAt(0).toUpperCase();
+---
+
+<a
+  href={href}
+  class="group block focus:outline-none"
+>
+  <div class="koma-sheen relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] transition duration-300 group-hover:-translate-y-1 group-hover:ring-accent-border group-hover:shadow-xl group-hover:shadow-black/60 group-focus-visible:ring-2 group-focus-visible:ring-accent">
+    <!-- Subtle manga panel corner ink mark on hover -->
+    <span
+      class="pointer-events-none absolute top-2 right-2 z-10 h-2.5 w-2.5 border-t-2 border-r-2 border-accent opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+      aria-hidden="true"
+    />
+
+    {coverUrl ? (
+      <img
+        src={coverUrl}
+        alt={title}
+        width="300"
+        height="450"
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
+        class="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-105"
+      />
+    ) : (
+      <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-surface-elevated via-surface to-obsidian">
+        <span class="font-display text-5xl font-bold text-zinc-700 select-none">
+          {initial}
+        </span>
+      </div>
+    )}
+
+    {badge && (
+      <span class="absolute top-2.5 left-2.5 z-10 inline-flex items-center rounded-md border border-white/15 bg-obsidian/75 px-2 py-0.5 font-display text-[11px] font-semibold tracking-tight text-zinc-100 backdrop-blur-md tabular-nums">
+        {badge}
+      </span>
+    )}
+
+    <!-- Frosted-glass title overlay at the bottom of the cover -->
+    <div class="absolute inset-x-0 bottom-0 z-10 border-t border-white/10 bg-obsidian/65 px-3 py-2.5 backdrop-blur-md transition-colors duration-200 group-hover:bg-obsidian/80">
+      <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold leading-snug text-white transition-colors group-hover:text-accent">
+        {title}
+      </h3>
+      {subtitle && (
+        <p class="mt-0.5 truncate text-[11px] text-zinc-300/80 tabular-nums">
+          {subtitle}
+        </p>
+      )}
+    </div>
+
+    {typeof progressPercent === 'number' && progressPercent > 0 && (
+      <div class="absolute inset-x-0 bottom-0 z-20 h-1 bg-white/15">
+        <div
+          class="h-full bg-accent shadow-[0_0_8px_rgba(var(--accent-rgb,255,255,255),0.4)] transition-all"
+          style={`width: ${Math.min(100, Math.max(4, progressPercent))}%`}
+        />
+      </div>
+    )}
+  </div>
+</a>

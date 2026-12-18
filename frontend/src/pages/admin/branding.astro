@@ -1,0 +1,359 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+
+const meta = await fetchMeta(Astro.request);
+if (!meta.user) return Astro.redirect('/login');
+if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+interface BrandingData {
+  site_title: string;
+  site_tagline: string;
+  site_accent: string;
+  site_bg: string;
+  seo_description: string;
+  legal_terms: string;
+  legal_privacy: string;
+  home_sections: string[];
+}
+
+const res = await apiFetch<BrandingData>('/api/v1/admin/branding', Astro.request);
+const b: BrandingData = res.data ?? {
+  site_title: meta.site_title,
+  site_tagline: meta.tagline,
+  site_accent: meta.accent,
+  site_bg: meta.bg_page,
+  seo_description: '',
+  legal_terms: '',
+  legal_privacy: '',
+  home_sections: ['continue', 'latest'],
+};
+const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b.home_sections;
+---
+
+<AdminLayout title="Branding" meta={meta} activeTab="branding">
+  <form id="branding-form" class="space-y-6">
+    <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
+      <div class="border-b border-white/[0.06] px-5 py-4">
+        <h2 class="text-sm font-semibold text-white">Identity & colors</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">Control how the site looks and how its name appears.</p>
+      </div>
+
+      <div class="divide-y divide-white/[0.06] px-5">
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-title" class="block text-sm font-medium text-zinc-200">Site title</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Shown in the header and browser title.</p>
+          </div>
+          <div>
+            <input id="b-title" type="text" required maxlength="64" value={b.site_title}
+              class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 focus:border-accent focus:outline-none" />
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-tagline" class="block text-sm font-medium text-zinc-200">Tagline</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">A short description used around the site.</p>
+          </div>
+          <div>
+            <input id="b-tagline" type="text" maxlength="160" value={b.site_tagline}
+              class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 focus:border-accent focus:outline-none" />
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-accent" class="block text-sm font-medium text-zinc-200">Accent color</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Used for buttons, links, and highlights.</p>
+          </div>
+          <div>
+            <div class="flex items-center gap-2.5">
+              <input id="b-accent-picker" type="color" value={b.site_accent} aria-label="Choose accent color"
+                class="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-white/10 bg-obsidian p-1" />
+              <input id="b-accent" type="text" value={b.site_accent}
+                class="min-w-0 flex-1 rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-100 focus:border-accent focus:outline-none" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-bg" class="block text-sm font-medium text-zinc-200">Background color</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">The main page background; surface colors are derived from it.</p>
+          </div>
+          <div>
+            <div class="flex items-center gap-2.5">
+              <input id="b-bg-picker" type="color" value={b.site_bg} aria-label="Choose background color"
+                class="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-white/10 bg-obsidian p-1" />
+              <input id="b-bg" type="text" value={b.site_bg}
+                class="min-w-0 flex-1 rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-100 focus:border-accent focus:outline-none" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <span class="block text-sm font-medium text-zinc-200">Home sections</span>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Choose which sections appear on the home page.</p>
+          </div>
+          <div class="space-y-2">
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-white/[0.06] bg-obsidian p-3">
+              <input type="checkbox" name="home_section" value="continue" checked={activeSections.includes('continue')} class="mt-0.5 accent-accent" />
+              <span>
+                <span class="block text-sm font-medium text-zinc-200">Continue reading & library</span>
+                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">Help readers return to recent progress.</span>
+              </span>
+            </label>
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-white/[0.06] bg-obsidian p-3">
+              <input type="checkbox" name="home_section" value="latest" checked={activeSections.includes('latest')} class="mt-0.5 accent-accent" />
+              <span>
+                <span class="block text-sm font-medium text-zinc-200">Latest releases</span>
+                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">Show the most recently updated chapters.</span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
+      <div class="border-b border-white/[0.06] px-5 py-4">
+        <h2 class="text-sm font-semibold text-white">SEO & legal</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">Set search metadata and the site's legal pages.</p>
+      </div>
+
+      <div class="divide-y divide-white/[0.06] px-5">
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-seo" class="block text-sm font-medium text-zinc-200">SEO description</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Appears in search engine results when no more specific description is available.</p>
+          </div>
+          <div>
+            <input id="b-seo" type="text" value={b.seo_description}
+              class="w-full rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 focus:border-accent focus:outline-none" />
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-terms" class="block text-sm font-medium text-zinc-200">Terms of Service</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">The rules readers agree to when using the site.</p>
+            <p class="mt-1 text-xs text-zinc-600">Supports Markdown: # Headings, **bold**, lists, [links](https://...)</p>
+          </div>
+          <div data-markdown-editor="terms">
+            <div class="mb-2 flex gap-1 rounded-lg border border-white/[0.06] bg-obsidian p-1 w-fit">
+              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">Write</button>
+              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">Preview</button>
+            </div>
+            <textarea id="b-terms" rows="8" data-md-input
+              class="w-full rounded-lg border border-white/10 bg-obsidian p-3 font-mono text-xs leading-relaxed text-zinc-100 focus:border-accent focus:outline-none">{b.legal_terms}</textarea>
+            <div data-md-preview class="legal-prose hidden rounded-lg border border-white/10 bg-obsidian p-4"></div>
+          </div>
+        </div>
+
+        <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div>
+            <label for="b-privacy" class="block text-sm font-medium text-zinc-200">Privacy Policy</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Explains what data the site collects and how it is used.</p>
+            <p class="mt-1 text-xs text-zinc-600">Supports Markdown: # Headings, **bold**, lists, [links](https://...)</p>
+          </div>
+          <div data-markdown-editor="privacy">
+            <div class="mb-2 flex gap-1 rounded-lg border border-white/[0.06] bg-obsidian p-1 w-fit">
+              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">Write</button>
+              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">Preview</button>
+            </div>
+            <textarea id="b-privacy" rows="8" data-md-input
+              class="w-full rounded-lg border border-white/10 bg-obsidian p-3 font-mono text-xs leading-relaxed text-zinc-100 focus:border-accent focus:outline-none">{b.legal_privacy}</textarea>
+            <div data-md-preview class="legal-prose hidden rounded-lg border border-white/10 bg-obsidian p-4"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <p class="text-xs leading-relaxed text-zinc-500">Review your changes, then save to apply them across the site.</p>
+      <button type="submit"
+        class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 cursor-pointer">
+        Save branding
+      </button>
+    </div>
+  </form>
+</AdminLayout>
+
+<style>
+  .legal-prose {
+    font-size: 0.8125rem;
+    line-height: 1.7;
+    color: #d4d4d8;
+  }
+  .legal-prose :global(h1),
+  .legal-prose :global(h2),
+  .legal-prose :global(h3),
+  .legal-prose :global(h4) {
+    font-family: var(--font-display);
+    color: #ffffff;
+    font-weight: 700;
+    margin-top: 1rem;
+    margin-bottom: 0.5rem;
+  }
+  .legal-prose :global(h1) { font-size: 1.25rem; }
+  .legal-prose :global(h2) { font-size: 1.125rem; }
+  .legal-prose :global(h3) { font-size: 1rem; }
+  .legal-prose :global(h4) { font-size: 0.9375rem; }
+  .legal-prose :global(p) { margin-bottom: 0.75rem; }
+  .legal-prose :global(strong) { color: #ffffff; font-weight: 600; }
+  .legal-prose :global(a) {
+    color: var(--brand-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .legal-prose :global(ul),
+  .legal-prose :global(ol) {
+    margin-bottom: 0.75rem;
+    padding-left: 1.25rem;
+  }
+  .legal-prose :global(ul) { list-style-type: disc; }
+  .legal-prose :global(ol) { list-style-type: decimal; }
+  .legal-prose :global(li) { margin-bottom: 0.25rem; }
+  .legal-prose :global(blockquote) {
+    border-left: 2px solid var(--brand-accent);
+    padding-left: 0.75rem;
+    margin: 0.75rem 0;
+    color: #a1a1aa;
+    font-style: italic;
+  }
+  .legal-prose :global(hr) {
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin: 1rem 0;
+  }
+  .legal-prose :global(code) {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-radius: 0.25rem;
+    padding: 0.0625rem 0.25rem;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.75rem;
+  }
+  .legal-prose :global(pre) {
+    background-color: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0.375rem;
+    padding: 0.75rem;
+    overflow-x: auto;
+    margin: 0.75rem 0;
+  }
+  .legal-prose :global(pre code) {
+    background: none;
+    padding: 0;
+    font-size: 0.75rem;
+  }
+</style>
+
+<script>
+  import { renderMarkdown } from '../../lib/markdown';
+
+  const accentPicker = document.getElementById('b-accent-picker') as HTMLInputElement;
+  const accentInput = document.getElementById('b-accent') as HTMLInputElement;
+  const bgPicker = document.getElementById('b-bg-picker') as HTMLInputElement;
+  const bgInput = document.getElementById('b-bg') as HTMLInputElement;
+
+  accentPicker?.addEventListener('input', () => {
+    accentInput.value = accentPicker.value;
+    document.documentElement.style.setProperty('--brand-accent', accentPicker.value);
+  });
+  accentInput?.addEventListener('input', () => {
+    if (/^#[0-9a-fA-F]{6}$/.test(accentInput.value)) {
+      accentPicker.value = accentInput.value;
+      document.documentElement.style.setProperty('--brand-accent', accentInput.value);
+    }
+  });
+  bgPicker?.addEventListener('input', () => {
+    bgInput.value = bgPicker.value;
+    document.documentElement.style.setProperty('--brand-bg', bgPicker.value);
+  });
+  bgInput?.addEventListener('input', () => {
+    if (/^#[0-9a-fA-F]{6}$/.test(bgInput.value)) {
+      bgPicker.value = bgInput.value;
+      document.documentElement.style.setProperty('--brand-bg', bgInput.value);
+    }
+  });
+
+  // Markdown editor Write/Preview tabs
+  document.querySelectorAll<HTMLElement>('[data-markdown-editor]').forEach((editor) => {
+    const tabs = editor.querySelectorAll<HTMLButtonElement>('.md-tab');
+    const input = editor.querySelector<HTMLTextAreaElement>('[data-md-input]');
+    const preview = editor.querySelector<HTMLElement>('[data-md-preview]');
+    if (!input || !preview) return;
+
+    const updatePreview = () => {
+      preview.innerHTML = renderMarkdown(input.value);
+    };
+
+    const switchTab = (tab: 'write' | 'preview') => {
+      tabs.forEach((btn) => {
+        const isActive = btn.dataset.tab === tab;
+        btn.classList.toggle('bg-surface-elevated', isActive);
+        btn.classList.toggle('text-white', isActive);
+        btn.classList.toggle('text-zinc-500', !isActive);
+      });
+      if (tab === 'preview') {
+        updatePreview();
+        input.classList.add('hidden');
+        preview.classList.remove('hidden');
+      } else {
+        input.classList.remove('hidden');
+        preview.classList.add('hidden');
+      }
+    };
+
+    tabs.forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab as 'write' | 'preview'));
+    });
+
+    input.addEventListener('input', () => {
+      if (!preview.classList.contains('hidden')) updatePreview();
+    });
+  });
+
+  document.getElementById('branding-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = document.querySelector<HTMLButtonElement>('#branding-form button[type="submit"]');
+    const originalLabel = button?.textContent ?? '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving…';
+    }
+    const sections = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="home_section"]:checked')).map((el) => el.value);
+    const payload = {
+      site_title: (document.getElementById('b-title') as HTMLInputElement).value,
+      site_tagline: (document.getElementById('b-tagline') as HTMLInputElement).value,
+      site_accent: accentInput.value,
+      site_bg: bgInput.value,
+      seo_description: (document.getElementById('b-seo') as HTMLInputElement).value,
+      legal_terms: (document.getElementById('b-terms') as HTMLTextAreaElement).value,
+      legal_privacy: (document.getElementById('b-privacy') as HTMLTextAreaElement).value,
+      home_sections: sections,
+    };
+
+    try {
+      const res = await fetch('/api/v1/admin/branding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      (window as any).showToast?.(
+        res.ok ? 'Branding saved' : data.error || 'Failed to save branding',
+        res.ok ? 'success' : 'error',
+      );
+    } catch {
+      (window as any).showToast?.('Could not reach the server', 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+    }
+  });
+</script>

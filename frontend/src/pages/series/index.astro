@@ -1,0 +1,189 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import MangaCard from '../../components/MangaCard.astro';
+import MangaEmptyArt from '../../components/MangaEmptyArt.astro';
+import { apiFetch, fetchMeta, type SeriesListResponse } from '../../lib/api';
+import { chapterCountLabel } from '../../lib/time';
+import { resolveLocale, getMessages } from '../../i18n';
+
+const q = Astro.url.searchParams.get('q')?.trim() || '';
+const sort = Astro.url.searchParams.get('sort') || 'updated';
+const after = Astro.url.searchParams.get('after') || '';
+
+const params = new URLSearchParams();
+if (q) params.set('q', q);
+if (sort) params.set('sort', sort);
+if (after) params.set('after', after);
+
+const [meta, listRes] = await Promise.all([
+  fetchMeta(Astro.request),
+  apiFetch<SeriesListResponse>(`/api/v1/series?${params.toString()}`, Astro.request),
+]);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+const list: SeriesListResponse = listRes.data ?? {
+  cards: [],
+  next: null,
+  sort,
+  q,
+};
+
+const sortOptions = [
+  { key: 'updated', label: t.series.sortUpdated },
+  { key: 'added', label: t.series.sortAdded },
+  { key: 'title', label: t.series.sortTitle },
+];
+
+const nextHref = list.next
+  ? `/series?${new URLSearchParams({ sort: list.sort, after: list.next }).toString()}`
+  : null;
+---
+
+<BaseLayout title={t.series.browseTitle} meta={meta} activeNav="series" hideNavSearch={true}>
+  <div class="space-y-8">
+    <!-- Header & Filter Deck -->
+    <div class="flex flex-col gap-6 rounded-2xl border border-white/[0.07] bg-surface p-6 sm:p-7">
+      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 class="font-display text-3xl font-bold tracking-tight text-white">
+            {t.series.heading}
+          </h1>
+          {q && (
+            <p class="mt-1 text-sm text-zinc-400">
+              {list.cards.length} {list.cards.length === 1 ? t.series.resultSingular : t.series.resultPlural} {t.series.forQuery} "{q}"
+            </p>
+          )}
+        </div>
+
+        <form action="/series" method="get" role="search" class="flex w-full max-w-md items-center gap-2">
+          <div class="relative flex-1">
+            <svg
+              class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              id="catalog-search-input"
+              type="search"
+              name="q"
+              value={q}
+              placeholder={t.series.searchPlaceholder}
+              aria-label={t.series.searchPlaceholder}
+              class="w-full rounded-xl border border-white/10 bg-obsidian py-2.5 pl-10 pr-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            />
+            <kbd
+              class="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-flex h-5 items-center rounded border border-white/10 bg-white/[0.04] px-1.5 font-mono text-[10px] font-medium text-zinc-500"
+            >
+              /
+            </kbd>
+          </div>
+          <button
+            type="submit"
+            class="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
+          >
+            {t.series.searchBtn}
+          </button>
+          {q && (
+            <a
+              href="/series"
+              class="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-white/[0.08]"
+            >
+              {t.series.clearBtn}
+            </a>
+          )}
+        </form>
+      </div>
+
+      {!q && (
+        <div class="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
+          <span class="mr-2 text-xs font-medium uppercase tracking-wider text-zinc-500">{t.series.sortBy}</span>
+          {sortOptions.map((opt) => {
+            const active = list.sort === opt.key;
+            return (
+              <a
+                href={`/series?sort=${opt.key}`}
+                aria-current={active ? 'page' : undefined}
+                class:list={[
+                  'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+                  active
+                    ? 'bg-accent text-accent-fg shadow-sm'
+                    : 'bg-white/[0.05] text-zinc-400 hover:bg-white/[0.09] hover:text-zinc-100',
+                ]}
+              >
+                {opt.label}
+              </a>
+            );
+          })}
+        </div>
+      )}
+    </div>
+
+    <!-- Results Grid -->
+    {list.cards.length === 0 ? (
+      <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
+        <MangaEmptyArt variant={q ? 'search' : 'shelf'} />
+        <p class="font-display text-lg font-semibold text-zinc-200">
+          {q ? `${t.series.noMatch} "${q}"` : after ? t.series.thatsEverything : t.series.noSeriesYet}
+        </p>
+        <p class="mt-1.5 text-sm text-zinc-500">
+          {q
+            ? t.series.noMatchHint
+            : t.series.noSeriesHint}
+        </p>
+        {(q || after) && (
+          <a
+            href="/series"
+            class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12]"
+          >
+            {t.series.backToAll}
+          </a>
+        )}
+      </div>
+    ) : (
+      <>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {list.cards.map((s) => (
+            <MangaCard
+              href={`/series/${s.id}`}
+              title={s.title}
+              coverUrl={s.cover_url}
+              badge={chapterCountLabel(s.chapter_count)}
+            />
+          ))}
+        </div>
+
+        {(after || nextHref) && (
+          <nav class="flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
+            <div>
+              {after && (
+                <a
+                  href={`/series?sort=${list.sort}`}
+                  class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-surface-elevated"
+                >
+                  &larr; {t.series.firstPage}
+                </a>
+              )}
+            </div>
+            <div>
+              {nextHref && (
+                <a
+                  href={nextHref}
+                  class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover"
+                >
+                  {t.series.nextPage} &rarr;
+                </a>
+              )}
+            </div>
+          </nav>
+        )}
+      </>
+    )}
+  </div>
+</BaseLayout>
