@@ -1,11 +1,30 @@
 use async_trait::async_trait;
 use mangaread_core::{ChapterListing, MangaInfo, MangaListing};
 use selectrs::{Html, Selector};
+use std::sync::LazyLock;
 use thirtyfour::prelude::*;
 use tracing;
 
 use crate::adapter::SiteAdapter;
 use crate::adapters::helpers;
+
+static SEL_MANGA_LINK: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href*='/manga/']").unwrap());
+static SEL_IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img").unwrap());
+static SEL_TITLE: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("h1.title-detail").unwrap());
+static SEL_DESC: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("meta[name='description']").unwrap());
+static SEL_AUTHOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".author, .artist, [class*='author']").unwrap());
+static SEL_COVER: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".detail-info img, img[class*='cover'], meta[itemprop='image']").unwrap()
+});
+static SEL_CHAPTER: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("#nt_listchapter a[href*='/manga/'], .list-chapter a[href*='chapter']").unwrap()
+});
+static SEL_PAGE_IMG: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("div.page-chapter img").unwrap());
 
 /// Adapter for [Manhuaplus.top](https://manhuaplus.top).
 ///
@@ -30,87 +49,88 @@ impl SiteAdapter for ManhuaplusAdapter {
     }
 
     async fn discover_manga(&self, driver: &WebDriver) -> anyhow::Result<Vec<MangaListing>> {
-        tracing::info!("navigating to listing page: https://manhuaplus.top/all-manga/1");
-        driver.goto("https://manhuaplus.top/all-manga/1").await?;
-        helpers::wait_for_page(driver, "manhuaplus listing").await;
-
-        let page_source = driver.source().await?;
-        tracing::info!(
-            "page source fetched ({} bytes), parsing HTML...",
-            page_source.len()
-        );
-        let document = Html::parse_document(&page_source);
-
-        // Manga entries are in items with a[href*='/manga/']
-        let link_selector = Selector::parse("a[href*='/manga/']").unwrap();
-        let img_selector = Selector::parse("img").unwrap();
+        let max_pages = helpers::discovery_pages();
+        let link_selector = &*SEL_MANGA_LINK;
+        let img_selector = &*SEL_IMG;
 
         let mut manga = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
-        for element in document.select(&link_selector) {
-            let href = element.value().attr("href").unwrap_or("");
-            // Only capture detail-page links (not chapter links, not nav links)
-            let path = href
-                .strip_prefix("https://manhuaplus.top")
-                .or_else(|| Some(href))
-                .unwrap();
-            // A manga detail link looks like /manga/{slug} with no further segments
-            if !path.starts_with("/manga/") || path.matches('/').count() > 2 {
-                continue;
+        for page in 1..=max_pages {
+            let url = format!("https://manhuaplus.top/all-manga/{page}");
+            tracing::info!("navigating to listing page {page}/{max_pages}: {url}");
+            if let Err(e) = driver.goto(&url).await {
+                if page == 1 {
+                    return Err(e.into());
+                }
+                tracing::warn!("manhuaplus page {page} failed, stopping pagination: {e}");
+                break;
             }
+            helpers::wait_for_page(driver, &format!("manhuaplus listing p.{page}")).await;
 
-            let detail_url = if href.starts_with("http") {
-                href.to_string()
-            } else {
-                helpers::make_absolute(self.base_url(), href)
-            };
+            let page_source = driver.source().await?;
+            let document = Html::parse_document(&page_source);
+            let before = manga.len();
 
-            if !seen.insert(detail_url.clone()) {
-                continue;
-            }
+            for element in document.select(&link_selector) {
+                let href = element.value().attr("href").unwrap_or("");
+                let path = href
+                    .strip_prefix("https://manhuaplus.top")
+                    .or_else(|| Some(href))
+                    .unwrap();
+                if !path.starts_with("/manga/") || path.matches('/').count() > 2 {
+                    continue;
+                }
 
-            let title = element
-                .value()
-                .attr("title")
-                .map(|s| s.to_string())
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    let t = element.text().collect::<String>().trim().to_string();
-                    if t.is_empty() { None } else { Some(t) }
-                })
-                .unwrap_or_else(|| "Unknown".to_string());
+                let detail_url = if href.starts_with("http") {
+                    href.to_string()
+                } else {
+                    helpers::make_absolute(self.base_url(), href)
+                };
 
-            // Try to find cover from a child img or parent wrapper
-            let cover_url = element
-                .select(&img_selector)
-                .next()
-                .and_then(|img| {
-                    img.value()
-                        .attr("data-original")
-                        .or_else(|| img.value().attr("src"))
-                })
-                .filter(|s| !s.starts_with("data:"))
-                .map(|s| {
-                    if s.starts_with("http") {
-                        s.to_string()
-                    } else {
-                        helpers::make_absolute(self.base_url(), s)
-                    }
+                if !seen.insert(detail_url.clone()) {
+                    continue;
+                }
+
+                let title = element
+                    .value()
+                    .attr("title")
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        let t = element.text().collect::<String>().trim().to_string();
+                        if t.is_empty() { None } else { Some(t) }
+                    })
+                    .unwrap_or_else(|| "Unknown".to_string());
+
+                let cover_url = element
+                    .select(&img_selector)
+                    .next()
+                    .and_then(|img| {
+                        img.value()
+                            .attr("data-original")
+                            .or_else(|| img.value().attr("src"))
+                    })
+                    .filter(|s| !s.starts_with("data:"))
+                    .map(|s| {
+                        if s.starts_with("http") {
+                            s.to_string()
+                        } else {
+                            helpers::make_absolute(self.base_url(), s)
+                        }
+                    });
+
+                manga.push(MangaListing {
+                    title,
+                    detail_url,
+                    cover_url,
                 });
+            }
 
-            tracing::debug!(
-                "found manga: title=\"{}\" url={} cover={}",
-                title,
-                detail_url,
-                cover_url.as_deref().unwrap_or("none"),
-            );
-
-            manga.push(MangaListing {
-                title,
-                detail_url,
-                cover_url,
-            });
+            if manga.len() == before {
+                tracing::debug!("manhuaplus page {page} yielded 0 new manga; stopping");
+                break;
+            }
         }
 
         tracing::info!("discovery complete: {} manga found", manga.len());
@@ -130,34 +150,28 @@ impl SiteAdapter for ManhuaplusAdapter {
         let document = Html::parse_document(&page_source);
 
         // Title
-        let title_sel = Selector::parse("h1.title-detail").unwrap();
         let title = document
-            .select(&title_sel)
+            .select(&*SEL_TITLE)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
         // Description — try meta description
-        let desc_sel = Selector::parse("meta[name='description']").unwrap();
         let description = document
-            .select(&desc_sel)
+            .select(&*SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
             .map(|s| s.to_string());
 
         // Author
-        let author_sel = Selector::parse(".author, .artist, [class*='author']").unwrap();
         let author = document
-            .select(&author_sel)
+            .select(&*SEL_AUTHOR)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string());
 
         // Cover — try the detail-page img first
-        let cover_sel =
-            Selector::parse(".detail-info img, img[class*='cover'], meta[itemprop='image']")
-                .unwrap();
         let cover_url = document
-            .select(&cover_sel)
+            .select(&*SEL_COVER)
             .next()
             .and_then(|e| {
                 if e.value().name() == "meta" {
@@ -175,11 +189,8 @@ impl SiteAdapter for ManhuaplusAdapter {
             });
 
         // Chapter list
-        let ch_sel =
-            Selector::parse("#nt_listchapter a[href*='/manga/'], .list-chapter a[href*='chapter']")
-                .unwrap();
         let chapters: Vec<ChapterListing> = document
-            .select(&ch_sel)
+            .select(&*SEL_CHAPTER)
             .filter_map(|e| {
                 let href = e.value().attr("href")?;
                 let text = e.text().collect::<String>().trim().to_string();
@@ -236,29 +247,56 @@ impl SiteAdapter for ManhuaplusAdapter {
         driver.goto(chapter_url).await?;
         helpers::wait_for_page(driver, "manhuaplus chapter").await;
 
+        // Fast path: extract image URLs directly inside Chromium's DOM without
+        // shipping and re-parsing 200KB+ of HTML in Rust. Prefer data-original /
+        // data-src over placeholder src attributes and skip data: URIs or ads.
+        const JS_EXTRACT: &str = r#"
+            const skip = u => !u || u.startsWith('data:') || /loading|spinner|placeholder|logo|icon|avatar/i.test(u);
+            return Array.from(document.querySelectorAll('div.page-chapter img'))
+                .map(img => {
+                    for (const attr of ['data-original', 'data-src', 'src']) {
+                        const v = (img.getAttribute(attr) || '').trim();
+                        if (!skip(v)) return v;
+                    }
+                    return '';
+                })
+                .filter(Boolean);
+        "#;
+        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await {
+            if !raw_urls.is_empty() {
+                let pages: Vec<String> = raw_urls
+                    .into_iter()
+                    .map(|url| {
+                        if url.starts_with("http") {
+                            url
+                        } else {
+                            helpers::make_absolute(self.base_url(), &url)
+                        }
+                    })
+                    .collect();
+                tracing::debug!("fast DOM extraction: {} pages found", pages.len());
+                return Ok(pages);
+            }
+        }
+
         let page_source = driver.source().await?;
-        tracing::info!(
-            "page source fetched ({} bytes), parsing HTML...",
-            page_source.len()
-        );
         let document = Html::parse_document(&page_source);
 
-        // Page images are in div.page-chapter img
-        let img_sel = Selector::parse("div.page-chapter img").unwrap();
         let mut pages: Vec<String> = Vec::new();
-        for img in document.select(&img_sel) {
+        for img in document.select(&*SEL_PAGE_IMG) {
             let src = img
                 .value()
-                .attr("src")
+                .attr("data-original")
                 .or_else(|| img.value().attr("data-src"))
-                .or_else(|| img.value().attr("data-original"));
+                .or_else(|| img.value().attr("src"))
+                .map(str::trim)
+                .filter(|u| !u.is_empty() && !u.starts_with("data:"));
             if let Some(url) = src {
                 let full_url = if url.starts_with("http") {
                     url.to_string()
                 } else {
                     helpers::make_absolute(self.base_url(), url)
                 };
-                tracing::debug!("found page image: {full_url}");
                 pages.push(full_url);
             }
         }

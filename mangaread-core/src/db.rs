@@ -11,11 +11,19 @@ pub fn database_path() -> String {
     std::env::var("MANGAREAD_DB").unwrap_or_else(|_| "mangaread.db".to_string())
 }
 
-/// Open a connection to the configured database.
+/// Open a connection to the configured database with tuned SQLite PRAGMAs
+/// (WAL mode, 32 MiB page cache, 256 MiB mmap I/O, in-memory temp store).
 pub fn open_db() -> Result<Connection, Error> {
     let path = database_path();
     let conn = Connection::open(&path)?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 10000;
+         PRAGMA cache_size = -32000;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;",
+    )?;
     Ok(conn)
 }
 
@@ -267,7 +275,15 @@ pub fn init_db(conn: &Connection) -> Result<(), Error> {
             resolved_by INTEGER REFERENCES users(id),
             resolved_at TEXT,
             UNIQUE(comment_id, reporter_id)
-         );",
+         );
+         CREATE INDEX IF NOT EXISTS idx_manga_series_id ON manga(series_id);
+         CREATE INDEX IF NOT EXISTS idx_manga_source_synced ON manga(source, chapters_synced_at);
+         CREATE INDEX IF NOT EXISTS idx_chapters_manga_number ON chapters(manga_id, number);
+         CREATE INDEX IF NOT EXISTS idx_chapters_created_at ON chapters(created_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_pages_chapter_index ON pages(chapter_id, page_index);
+         CREATE INDEX IF NOT EXISTS idx_bookmarks_user_shelf ON bookmarks(user_id, shelf);
+         CREATE INDEX IF NOT EXISTS idx_notes_user_chapter ON notes(user_id, chapter_id);
+         PRAGMA optimize;",
     )?;
     Ok(())
 }
@@ -289,7 +305,7 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, Erro
 /// Insert a manga entry, updating on conflict of `(source, source_id)`.
 /// Returns the row id.
 pub fn insert_manga(conn: &Connection, m: &NewManga) -> Result<i64, Error> {
-    conn.execute(
+    let id = conn.query_row(
         "INSERT INTO manga (source, source_id, title, author, cover_url, description, detail_url, series_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(source, source_id) DO UPDATE SET
@@ -299,7 +315,8 @@ pub fn insert_manga(conn: &Connection, m: &NewManga) -> Result<i64, Error> {
             description = COALESCE(excluded.description, description),
             detail_url = excluded.detail_url,
             series_id = COALESCE(excluded.series_id, series_id),
-            updated_at = datetime('now')",
+            updated_at = datetime('now')
+         RETURNING id",
         rusqlite::params![
             m.source,
             m.source_id,
@@ -310,8 +327,9 @@ pub fn insert_manga(conn: &Connection, m: &NewManga) -> Result<i64, Error> {
             m.detail_url,
             m.series_id,
         ],
+        |row| row.get(0),
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 /// List all distinct source site identifiers known in the database.
@@ -796,16 +814,18 @@ pub fn list_recent_chapters(conn: &Connection, limit: i64) -> Result<Vec<RecentC
 /// Insert a chapter, updating on conflict of `(manga_id, source_id)`.
 /// Returns the row id.
 pub fn insert_chapter(conn: &Connection, ch: &NewChapter) -> Result<i64, Error> {
-    conn.execute(
+    let id = conn.query_row(
         "INSERT INTO chapters (manga_id, source_id, number, title, url)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(manga_id, source_id) DO UPDATE SET
             number = excluded.number,
             title = excluded.title,
-            url = excluded.url",
+            url = excluded.url
+         RETURNING id",
         rusqlite::params![ch.manga_id, ch.source_id, ch.number, ch.title, ch.url],
+        |row| row.get(0),
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 /// List all chapters for a manga, ordered by chapter number.
@@ -852,13 +872,15 @@ fn map_chapter_row(row: &rusqlite::Row) -> rusqlite::Result<Chapter> {
 /// Insert a page, updating on conflict of `(chapter_id, page_index)`.
 /// Returns the row id.
 pub fn insert_page(conn: &Connection, p: &NewPage) -> Result<i64, Error> {
-    conn.execute(
+    let id = conn.query_row(
         "INSERT INTO pages (chapter_id, page_index, image_url)
          VALUES (?1, ?2, ?3)
-         ON CONFLICT(chapter_id, page_index) DO UPDATE SET image_url = excluded.image_url",
+         ON CONFLICT(chapter_id, page_index) DO UPDATE SET image_url = excluded.image_url
+         RETURNING id",
         rusqlite::params![p.chapter_id, p.index, p.image_url],
+        |row| row.get(0),
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 /// List all pages for a chapter, ordered by page index.
@@ -948,12 +970,41 @@ pub fn list_manga_ids_needing_sync(
             OR m.chapters_synced_at < datetime('now', ?1))
            AND m.source NOT IN (SELECT value FROM json_each(?2))
          ORDER BY m.chapters_synced_at IS NOT NULL, m.chapters_synced_at ASC
-         LIMIT 50",
+         LIMIT 200",
     )?;
     let ids = stmt.query_map(
         rusqlite::params![
             format!("-{} minutes", stale_minutes),
             serde_json::to_string(skip_sources).unwrap_or_else(|_| "[]".into())
+        ],
+        |row| row.get::<_, i64>(0),
+    )?;
+    ids.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Error::from)
+}
+
+/// List chapter IDs that have no scraped pages yet, newest first.
+///
+/// Used by the background sync loop to eagerly fetch chapter pages and warm
+/// images before a reader ever visits the chapter.
+pub fn list_chapters_needing_pages(
+    conn: &Connection,
+    limit: i64,
+    skip_sources: &[String],
+) -> Result<Vec<i64>, Error> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id
+         FROM chapters c
+         JOIN manga m ON m.id = c.manga_id
+         WHERE NOT EXISTS (SELECT 1 FROM pages p WHERE p.chapter_id = c.id)
+           AND m.source NOT IN (SELECT value FROM json_each(?1))
+         ORDER BY c.id DESC
+         LIMIT ?2",
+    )?;
+    let ids = stmt.query_map(
+        rusqlite::params![
+            serde_json::to_string(skip_sources).unwrap_or_else(|_| "[]".into()),
+            limit.max(0),
         ],
         |row| row.get::<_, i64>(0),
     )?;
@@ -1210,6 +1261,48 @@ pub fn list_comment_page(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok((tops, replies))
+}
+
+/// A page of comments across an entire series (series-level + chapter discussions).
+pub fn list_series_comment_page(
+    conn: &Connection,
+    series_id: i64,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<(Vec<Comment>, Vec<Comment>), Error> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments c JOIN users u ON u.id = c.user_id
+         WHERE c.series_id = ?1 AND c.parent_id IS NULL
+           AND (?2 IS NULL OR c.id < ?2)
+         ORDER BY c.id DESC
+         LIMIT ?3"
+    ))?;
+    let tops = stmt
+        .query_map(rusqlite::params![series_id, before, limit], map_comment)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids: Vec<i64> = tops.iter().map(|c| c.id).collect();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments c JOIN users u ON u.id = c.user_id
+         WHERE c.parent_id IN (SELECT value FROM json_each(?1))
+         ORDER BY c.id ASC"
+    ))?;
+    let replies = stmt
+        .query_map(
+            rusqlite::params![serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())],
+            map_comment,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((tops, replies))
+}
+
+/// Comments readers can see across an entire series (not hidden, not deleted).
+pub fn count_visible_series_comments(conn: &Connection, series_id: i64) -> Result<i64, Error> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM comments
+         WHERE series_id = ?1 AND hidden_at IS NULL AND deleted_at IS NULL",
+        rusqlite::params![series_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// A readable chapter row for `(series, number)`: `(manga_id, chapter_id)`.
@@ -3196,5 +3289,68 @@ mod tests {
             get_reader_prefs(&conn, 12_345).unwrap(),
             ReaderPrefs::default()
         );
+    }
+
+    #[test]
+    fn upserts_return_existing_row_id_on_conflict() {
+        let conn = mem();
+        let m1 = NewManga {
+            source: "demonicscans".into(),
+            source_id: "slug-1".into(),
+            title: "First".into(),
+            author: None,
+            cover_url: None,
+            description: None,
+            detail_url: "https://example.com/1".into(),
+            series_id: None,
+        };
+        let m2 = NewManga {
+            source: "demonicscans".into(),
+            source_id: "slug-2".into(),
+            title: "Second".into(),
+            author: None,
+            cover_url: None,
+            description: None,
+            detail_url: "https://example.com/2".into(),
+            series_id: None,
+        };
+        let id1 = insert_manga(&conn, &m1).unwrap();
+        let id2 = insert_manga(&conn, &m2).unwrap();
+        assert_ne!(id1, id2);
+        // Updating m1 after inserting m2 must return id1, not id2 (or 0 on a fresh conn).
+        assert_eq!(insert_manga(&conn, &m1).unwrap(), id1);
+        ensure_manga_linked(&conn, "First", id1).unwrap();
+
+        let ch1 = NewChapter {
+            manga_id: id1,
+            source_id: "c1".into(),
+            number: 1.0,
+            title: None,
+            url: "https://example.com/c1".into(),
+        };
+        let ch2 = NewChapter {
+            manga_id: id1,
+            source_id: "c2".into(),
+            number: 2.0,
+            title: None,
+            url: "https://example.com/c2".into(),
+        };
+        let cid1 = insert_chapter(&conn, &ch1).unwrap();
+        let _cid2 = insert_chapter(&conn, &ch2).unwrap();
+        assert_eq!(insert_chapter(&conn, &ch1).unwrap(), cid1);
+
+        let p1 = NewPage {
+            chapter_id: cid1,
+            index: 1,
+            image_url: "https://example.com/1.jpg".into(),
+        };
+        let p2 = NewPage {
+            chapter_id: cid1,
+            index: 2,
+            image_url: "https://example.com/2.jpg".into(),
+        };
+        let pid1 = insert_page(&conn, &p1).unwrap();
+        let _pid2 = insert_page(&conn, &p2).unwrap();
+        assert_eq!(insert_page(&conn, &p1).unwrap(), pid1);
     }
 }

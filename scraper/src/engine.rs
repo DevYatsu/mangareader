@@ -171,31 +171,33 @@ impl ScraperEngine {
         db::insert_manga(db, &updated)?;
 
         let chapter_count = info.chapters.len();
-        for ch in info.chapters {
-            tracing::debug!(
-                "saving chapter: ch.{} \"{}\" ({})",
-                ch.number,
-                ch.title.as_deref().unwrap_or(""),
-                ch.url
-            );
-            let new_chapter = NewChapter {
-                manga_id,
-                source_id: ch.url.clone(),
-                number: ch.number,
-                title: ch.title,
-                url: ch.url,
-            };
-            let ch_id = db::insert_chapter(db, &new_chapter)?;
-            tracing::debug!("saved chapter id={} ch.{}", ch_id, new_chapter.number);
+        db.execute_batch("SAVEPOINT sync_manga_chapters;")?;
+        let save_res: anyhow::Result<()> = (|| {
+            for ch in info.chapters {
+                let new_chapter = NewChapter {
+                    manga_id,
+                    source_id: ch.url.clone(),
+                    number: ch.number,
+                    title: ch.title,
+                    url: ch.url,
+                };
+                db::insert_chapter(db, &new_chapter)?;
+            }
+            db::set_chapters_synced(db, manga_id)?;
+            db::update_series_title(db, series_id, &info.title)?;
+            Ok(())
+        })();
+        match save_res {
+            Ok(()) => db.execute_batch("RELEASE SAVEPOINT sync_manga_chapters;")?,
+            Err(e) => {
+                let _ = db.execute_batch(
+                    "ROLLBACK TO SAVEPOINT sync_manga_chapters; RELEASE SAVEPOINT sync_manga_chapters;",
+                );
+                return Err(e);
+            }
         }
 
-        // Mark when chapters were last fetched
-        db::set_chapters_synced(db, manga_id)?;
-
-        // Update the series title with the clean detail-page title
-        db::update_series_title(db, series_id, &info.title)?;
-
-        tracing::info!("synced {chapter_count} chapters for manga {manga_id}",);
+        tracing::info!("synced {chapter_count} chapters for manga {manga_id}");
         Ok(chapter_count)
     }
 
@@ -238,14 +240,26 @@ impl ScraperEngine {
             chapter_id
         );
 
-        for (i, url) in page_urls.iter().enumerate() {
-            tracing::debug!("saving page {}: {url}", i + 1);
-            let new_page = NewPage {
-                chapter_id,
-                index: (i + 1) as i32,
-                image_url: url.clone(),
-            };
-            db::insert_page(db, &new_page)?;
+        db.execute_batch("SAVEPOINT sync_chapter_pages;")?;
+        let save_res: anyhow::Result<()> = (|| {
+            for (i, url) in page_urls.iter().enumerate() {
+                let new_page = NewPage {
+                    chapter_id,
+                    index: (i + 1) as i32,
+                    image_url: url.clone(),
+                };
+                db::insert_page(db, &new_page)?;
+            }
+            Ok(())
+        })();
+        match save_res {
+            Ok(()) => db.execute_batch("RELEASE SAVEPOINT sync_chapter_pages;")?,
+            Err(e) => {
+                let _ = db.execute_batch(
+                    "ROLLBACK TO SAVEPOINT sync_chapter_pages; RELEASE SAVEPOINT sync_chapter_pages;",
+                );
+                return Err(e);
+            }
         }
 
         tracing::info!(

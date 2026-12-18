@@ -1,17 +1,58 @@
+use std::sync::LazyLock;
 use thirtyfour::WebDriver;
 use tracing;
 
-/// Wait a fixed 2-second pause for dynamic page content to finish rendering.
+static RE_CHAPTER_PRIMARY: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+    regex_lite::Regex::new(r"(?i)(?:chapter|ch\.?|capitulo)\s*(\d+(?:\.\d+)?)")
+        .expect("valid primary chapter regex")
+});
+static RE_CHAPTER_FRAC: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+    regex_lite::Regex::new(r"[_-](\d+)-(\d+)$").expect("valid fractional chapter regex")
+});
+static RE_CHAPTER_TAIL: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+    regex_lite::Regex::new(r"[_-](\d+(?:\.\d+)?)$").expect("valid tail chapter regex")
+});
+
+/// Run a small DOM query script directly inside Chromium to avoid serializing
+/// and re-parsing 200KB+ HTML documents in Rust. Returns `None` on JS/WebDriver
+/// error so callers can fall back to `driver.source()`.
+pub async fn eval_string_list(driver: &WebDriver, script: &str) -> Option<Vec<String>> {
+    let val = driver.execute(script, vec![]).await.ok()?;
+    let arr = val.json().as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            if !s.is_empty() {
+                out.push(s.to_string());
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Wait briefly for dynamic page content to finish rendering.
 ///
-/// All scraped sites use JavaScript to populate their DOM after navigation; a simple
-/// sleep is coarse but sufficient for current adapters.
-///
-/// # Arguments
-/// * `_driver` — WebDriver handle (unused, but reserved for future smarter waits).
-/// * `label` — Human-readable label logged for diagnostics (e.g. `"demonicscans index"`).
+/// Defaults to 600ms (overridable via `SCRAPER_WAIT_MS`) instead of a 2s hard
+/// sleep, which substantially speeds up multi-page scans and chapter syncs.
 pub async fn wait_for_page(_driver: &WebDriver, label: &str) {
-    tracing::info!("{label}: page loaded, waiting 2s for dynamic content...");
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let ms = std::env::var("SCRAPER_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(600);
+    if ms > 0 {
+        tracing::debug!("{label}: waiting {ms}ms for dynamic content");
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+}
+
+/// Number of catalog pages each adapter scans per discovery pass.
+/// Overridable via `SCRAPER_DISCOVERY_PAGES` (default 5, clamped 1..=25).
+pub fn discovery_pages() -> usize {
+    std::env::var("SCRAPER_DISCOVERY_PAGES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(5)
+        .clamp(1, 25)
 }
 
 /// Resolve a possibly-relative URL against a given base origin.
@@ -62,8 +103,7 @@ pub fn make_absolute(base_origin: &str, href: &str) -> String {
 /// The extracted number, or [`None`] if no chapter-like pattern is found.
 pub fn extract_chapter_number(s: &str) -> Option<f64> {
     // Primary: match "Chapter 124", "Ch. 124", "Chapter 522.6", "capitulo 124"
-    let re = regex_lite::Regex::new(r"(?i)(?:chapter|ch\.?|capitulo)\s*(\d+(?:\.\d+)?)").ok()?;
-    if let Some(caps) = re.captures(s) {
+    if let Some(caps) = RE_CHAPTER_PRIMARY.captures(s) {
         if let Some(m) = caps.get(1) {
             if let Ok(n) = m.as_str().parse::<f64>() {
                 return Some(n);
@@ -72,8 +112,7 @@ pub fn extract_chapter_number(s: &str) -> Option<f64> {
     }
     // Fallback: hyphen or underscore before number at end of slug segment
     // e.g. "/chapter-124" → 124, "/chapter-522-6" → 522.6
-    let re2 = regex_lite::Regex::new(r"[_-](\d+)-(\d+)$").ok()?;
-    if let Some(caps) = re2.captures(s) {
+    if let Some(caps) = RE_CHAPTER_FRAC.captures(s) {
         let whole = caps.get(1)?.as_str();
         let frac = caps.get(2)?.as_str();
         if let (Ok(w), Ok(f)) = (whole.parse::<f64>(), frac.parse::<f64>()) {
@@ -81,8 +120,7 @@ pub fn extract_chapter_number(s: &str) -> Option<f64> {
         }
     }
     // Last resort: standalone number at end of URL segment
-    let re3 = regex_lite::Regex::new(r"[_-](\d+(?:\.\d+)?)$").ok()?;
-    if let Some(caps) = re3.captures(s) {
+    if let Some(caps) = RE_CHAPTER_TAIL.captures(s) {
         if let Some(m) = caps.get(1) {
             return m.as_str().parse::<f64>().ok();
         }

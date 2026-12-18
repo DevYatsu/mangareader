@@ -3,8 +3,11 @@
 //! Each sync runs on a dedicated OS thread with its own tokio runtime to
 //! work around rusqlite's `!Send` constraint on `&Connection`.
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use thirtyfour::CapabilitiesHelper;
 use thirtyfour::ChromiumLikeCapabilities;
 use thirtyfour::manager::BrowserKind;
 
@@ -12,67 +15,126 @@ use crate::AppState;
 
 /// How often (in seconds) to re-scan and re-sync.
 const SYNC_INTERVAL_SECS: u64 = 6 * 3600; // 6 hours
-/// Number of concurrent WebDriver sessions for parallel syncing.
-const MAX_CONCURRENT_SYNCS: usize = 3;
+/// Default concurrent WebDriver workers for parallel syncing.
+const DEFAULT_CONCURRENT_SYNCS: usize = 5;
+/// Recycle a worker's browser after this many jobs to keep memory bounded.
+const MAX_JOBS_PER_DRIVER: usize = 40;
 /// Staleness threshold for incremental re-sync (minutes).
 const STALE_MINUTES: i64 = 120;
+/// Default batch size when looping chapters needing pages (no env override).
+const CHAPTER_BATCH_DEFAULT: i64 = 200;
+/// Max concurrent image downloads per chapter during pre-warming.
+const WARM_PER_CHAPTER: usize = 6;
+/// Global cap on concurrent image downloads across all chapters.
+const WARM_GLOBAL_PERMITS: usize = 8;
+
+fn scraper_concurrency() -> usize {
+    std::env::var("SCRAPER_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CONCURRENT_SYNCS)
+        .clamp(1, 12)
+}
+
+/// `SCRAPER_CHAPTER_BATCH` if set to a positive value, else `None` to loop
+/// batches until no unscraped chapters remain.
+fn scraper_chapter_batch() -> Option<i64> {
+    std::env::var("SCRAPER_CHAPTER_BATCH")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|&n| n > 0)
+}
+
+/// Global semaphore bounding total concurrent image downloads during warming.
+static WARM_SEMAPHORE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(WARM_GLOBAL_PERMITS)));
+
+/// Weak reference to the app state, set when the sync loop starts, so
+/// on-demand `spawn_job` tasks can warm images without holding a strong ref.
+static APP_STATE_WEAK: std::sync::LazyLock<
+    std::sync::Mutex<Option<std::sync::Weak<AppState>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Set when a shutdown signal (Ctrl+C / SIGTERM) is received. Workers stop
+/// pulling new jobs and downgrade connection-error logs to debug.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// True when an error message indicates the WebDriver session or chromedriver
+/// process died (connection refused, invalid session, timeout, etc.).
+fn is_driver_dead_error(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    [
+        "error sending request for url",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "invalid session id",
+        "session deleted",
+        "timed out",
+        "timeout",
+        "chrome not reachable",
+        "disconnected",
+    ]
+    .iter()
+    .any(|pat| lower.contains(pat))
+}
+
+fn app_state() -> Option<Arc<AppState>> {
+    APP_STATE_WEAK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|w| w.upgrade())
+}
 
 // ── Chrome / WebDriver helpers ──
 
-/// Create Chrome capabilities, applying any extra CLI flags from
-/// the `CHROMIUM_FLAGS` environment variable (e.g. for Docker).
+/// Create Chrome capabilities tuned for fast headless DOM scraping, applying
+/// any extra CLI flags from `CHROMIUM_FLAGS` (e.g. for Docker).
 pub(crate) fn build_chrome_caps() -> thirtyfour::ChromeCapabilities {
     let mut caps = thirtyfour::DesiredCapabilities::chrome();
-    if let Ok(flags) = std::env::var("CHROMIUM_FLAGS") {
-        for flag in flags.split_whitespace() {
-            let _ = caps.add_arg(flag);
-        }
+    // Resolve navigation on DOMContentLoaded instead of waiting for stalled
+    // third-party ad/tracker scripts (prevents renderer timeout errors).
+    let _ = caps.set_page_load_strategy(thirtyfour::PageLoadStrategy::Eager);
+    let user_flags = std::env::var("CHROMIUM_FLAGS").unwrap_or_default();
+    let has_headless = user_flags.split_whitespace().any(|f| f.starts_with("--headless"));
+
+    // Fast headless defaults: adapters only parse HTML/DOM attributes and never
+    // need Chrome to download/decode remote images or extensions.
+    if !has_headless {
+        let _ = caps.add_arg("--headless=new");
+    }
+    for flag in [
+        "--disable-gpu",
+        "--disable-extensions",
+        "--no-first-run",
+        "--disable-background-networking",
+        "--blink-settings=imagesEnabled=false",
+    ] {
+        let _ = caps.add_arg(flag);
+    }
+
+    for flag in user_flags.split_whitespace() {
+        let _ = caps.add_arg(flag);
     }
     caps
-}
-
-fn find_chromedriver() -> String {
-    if let Ok(path) = std::env::var("CHROMEDRIVER_PATH") {
-        return path;
-    }
-    let which = if cfg!(target_os = "windows") {
-        "where"
-    } else {
-        "which"
-    };
-    if let Ok(out) = std::process::Command::new(which)
-        .arg("chromedriver")
-        .output()
-    {
-        if out.status.success() {
-            if let Ok(path) = String::from_utf8(out.stdout) {
-                for line in path.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        return trimmed.to_string();
-                    }
-                }
-            }
-        }
-    }
-    let default = if cfg!(target_os = "windows") {
-        "chromedriver.exe"
-    } else {
-        "/usr/bin/chromedriver"
-    };
-    default.to_string()
 }
 
 pub(crate) async fn create_webdriver(
     caps: thirtyfour::ChromeCapabilities,
 ) -> thirtyfour::error::WebDriverResult<thirtyfour::WebDriver> {
-    let chromedriver_path = find_chromedriver();
-    thirtyfour::manager::WebDriverManager::builder()
-        .driver_binary(BrowserKind::Chrome, chromedriver_path)
-        .offline()
-        .build()
-        .launch(caps)
-        .await
+    // When CHROMEDRIVER_PATH is explicitly set (e.g. Docker), honor it offline.
+    // Otherwise let thirtyfour's WebDriverManager auto-match the installed Chrome
+    // version so Chrome auto-updates never break scraping.
+    let mut builder = thirtyfour::manager::WebDriverManager::builder();
+    if let Ok(path) = std::env::var("CHROMEDRIVER_PATH") {
+        if !path.trim().is_empty() {
+            builder = builder
+                .driver_binary(BrowserKind::Chrome, path)
+                .offline();
+        }
+    }
+    builder.build().launch(caps).await
 }
 
 // ── DB connection ──
@@ -81,7 +143,13 @@ pub(crate) async fn create_webdriver(
 pub(crate) fn open_db() -> rusqlite::Result<rusqlite::Connection> {
     let path = mangaread_core::db::database_path();
     let conn = rusqlite::Connection::open(&path)?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;")?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 10000;
+         PRAGMA cache_size = -16000;
+         PRAGMA temp_store = MEMORY;",
+    )?;
     Ok(conn)
 }
 
@@ -185,6 +253,70 @@ impl Job {
     }
 }
 
+/// Run one job against an existing WebDriver and DB connection, recording it
+/// in `sync_runs`. Returns the item count or error message.
+async fn run_job_with_driver(
+    job: &Job,
+    engine: &scraper::engine::ScraperEngine,
+    driver: &thirtyfour::WebDriver,
+    db: &rusqlite::Connection,
+) -> Result<usize, String> {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        tracing::debug!("{job:?} skipped: shutting down");
+        return Err("shutting down".to_string());
+    }
+    let source = job.source(db)?;
+    // Not recorded as a run: nothing was attempted.
+    if disabled_sources(db).contains(&source) {
+        tracing::debug!("{job:?} skipped: source {source} is disabled");
+        return Err(format!("source {source} is disabled"));
+    }
+    let run = mangaread_core::db::start_sync_run(db, &source, job.kind(), job.target_id())
+        .map_err(|e| format!("DB error: {e}"))?;
+    let outcome = match job {
+        Job::Scan(src) => engine.scan_source(src, driver, db).await,
+        Job::Manga(id) => engine.sync_manga(driver, db, *id).await,
+        Job::Chapter(id) => engine.sync_chapter(driver, db, *id).await,
+    }
+    .map_err(|e| format!("{e:#}"));
+
+    let shutting_down = SHUTTING_DOWN.load(Ordering::SeqCst);
+    let conn_error = outcome
+        .as_ref()
+        .err()
+        .map(|e| is_driver_dead_error(e))
+        .unwrap_or(false);
+
+    match &outcome {
+        Ok(n) => tracing::info!("{job:?} on {source}: ok ({n} items)"),
+        Err(e) => {
+            if shutting_down && conn_error {
+                tracing::debug!("{job:?} on {source}: stopping worker on shutdown: {e}");
+            } else if conn_error {
+                tracing::warn!("{job:?} on {source}: driver connection lost: {e}");
+            } else {
+                tracing::error!("{job:?} on {source}: {e}");
+            }
+        }
+    }
+
+    // Do not record a bogus failure for connection errors: the caller
+    // (run_job_pool) will recycle the driver and retry. The orphaned
+    // `running` row is cleaned up by fail_interrupted_sync_runs on next boot.
+    let skip_record = conn_error && outcome.is_err();
+    if !skip_record {
+        let recorded = outcome.as_ref().map(|n| *n as i64).map_err(String::as_str);
+        if let Err(e) = mangaread_core::db::finish_sync_run(db, run, recorded) {
+            tracing::error!("could not record sync run {run}: {e}");
+        }
+    }
+    // Scans add series; make them searchable right away.
+    if matches!(job, Job::Scan(_)) && outcome.is_ok() {
+        refresh_search_index(db);
+    }
+    outcome
+}
+
 /// Run one job with its own browser and DB connection, recording it in
 /// `sync_runs`. Returns the item count or the error message.
 ///
@@ -192,41 +324,16 @@ impl Job {
 /// `!Send` `&Connection` across awaits.
 pub(crate) async fn run_job(job: Job) -> Result<usize, String> {
     let db = open_db().map_err(|e| format!("DB error: {e}"))?;
-    let source = job.source(&db)?;
-    // Not recorded as a run: nothing was attempted.
-    if disabled_sources(&db).contains(&source) {
-        tracing::debug!("{job:?} skipped: source {source} is disabled");
-        return Err(format!("source {source} is disabled"));
+    let engine = build_engine();
+    let driver = create_webdriver(build_chrome_caps())
+        .await
+        .map_err(|e| format!("WebDriver error: {e}"))?;
+    let outcome = run_job_with_driver(&job, &engine, &driver, &db).await;
+    if let Err(e) = driver.quit().await {
+        tracing::warn!("driver quit error: {e:?}");
     }
-    let run = mangaread_core::db::start_sync_run(&db, &source, job.kind(), job.target_id())
-        .map_err(|e| format!("DB error: {e}"))?;
-    let outcome = async {
-        let engine = build_engine();
-        let driver = create_webdriver(build_chrome_caps())
-            .await
-            .map_err(|e| format!("WebDriver error: {e}"))?;
-        let result = match &job {
-            Job::Scan(source) => engine.scan_source(source, &driver, &db).await,
-            Job::Manga(id) => engine.sync_manga(&driver, &db, *id).await,
-            Job::Chapter(id) => engine.sync_chapter(&driver, &db, *id).await,
-        };
-        if let Err(e) = driver.quit().await {
-            tracing::warn!("driver quit error: {e:?}");
-        }
-        result.map_err(|e| format!("{e:#}"))
-    }
-    .await;
-    match &outcome {
-        Ok(n) => tracing::info!("{job:?} on {source}: ok ({n} items)"),
-        Err(e) => tracing::error!("{job:?} on {source}: {e}"),
-    }
-    let recorded = outcome.as_ref().map(|n| *n as i64).map_err(String::as_str);
-    if let Err(e) = mangaread_core::db::finish_sync_run(&db, run, recorded) {
-        tracing::error!("could not record sync run {run}: {e}");
-    }
-    // Scans add series; make them searchable right away.
-    if matches!(job, Job::Scan(_)) && outcome.is_ok() {
-        refresh_search_index(&db);
+    if let Ok(n) = &outcome {
+        warm_chapter_if_needed(app_state(), &db, &job, *n);
     }
     outcome
 }
@@ -236,6 +343,66 @@ pub(crate) async fn run_job(job: Job) -> Result<usize, String> {
 pub(crate) fn refresh_search_index(db: &rusqlite::Connection) {
     if let Err(e) = mangaread_core::db::rebuild_search_index(db) {
         tracing::error!("search index rebuild failed: {e}");
+    }
+}
+
+// ── Image pre-warming ──
+
+/// Collect `(source, cap_bytes, image_urls)` for a chapter's pages, or `None`
+/// if the chapter has no pages. Runs on the caller's DB connection.
+fn collect_warm_targets(
+    db: &rusqlite::Connection,
+    chapter_id: i64,
+) -> Option<(String, u64, Vec<String>)> {
+    let chapter = mangaread_core::db::get_chapter_by_id(db, chapter_id).ok()?;
+    let manga = mangaread_core::db::get_manga_by_id(db, chapter.manga_id).ok()?;
+    let pages = mangaread_core::db::list_pages_by_chapter(db, chapter_id).ok()?;
+    if pages.is_empty() {
+        return None;
+    }
+    let cap_bytes = crate::routes::images::cache_cap_mb(db) * 1024 * 1024;
+    let urls: Vec<String> = pages.into_iter().map(|p| p.image_url).collect();
+    Some((manga.source, cap_bytes, urls))
+}
+
+/// Spawn non-blocking tasks that download and cache a chapter's page images.
+/// Bounded by [`WARM_PER_CHAPTER`] tasks per chapter and the global
+/// [`WARM_SEMAPHORE`] across all chapters.
+fn spawn_warm_tasks(state: Arc<AppState>, source: String, cap_bytes: u64, urls: Vec<String>) {
+    let semaphore = WARM_SEMAPHORE.clone();
+    for chunk in urls.chunks(WARM_PER_CHAPTER) {
+        let state = state.clone();
+        let semaphore = semaphore.clone();
+        let source = source.clone();
+        let urls: Vec<String> = chunk.to_vec();
+        tokio::spawn(async move {
+            for url in urls {
+                let _permit = semaphore.acquire().await;
+                state.images.warm_one(&url, &source, cap_bytes).await;
+            }
+        });
+    }
+}
+
+/// After a `Job::Chapter` succeeds, warm its page images in the background.
+/// No-op when the chapter has no pages or the app state is unavailable.
+fn warm_chapter_if_needed(
+    state: Option<Arc<AppState>>,
+    db: &rusqlite::Connection,
+    job: &Job,
+    page_count: usize,
+) {
+    let Job::Chapter(chapter_id) = job else {
+        return;
+    };
+    if page_count == 0 {
+        return;
+    }
+    let Some(state) = state else {
+        return;
+    };
+    if let Some((source, cap_bytes, urls)) = collect_warm_targets(db, *chapter_id) {
+        spawn_warm_tasks(state, source, cap_bytes, urls);
     }
 }
 
@@ -317,7 +484,33 @@ const SYNC_HISTORY_DAYS: i64 = 30;
 /// 3. **Sleep** — waits [`SYNC_INTERVAL_SECS`], or until an admin presses
 ///    "Run full sync now" ([`AppState::sync_wake`])
 pub fn start_sync_loop(state: Arc<AppState>) {
+    *APP_STATE_WEAK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&state));
     spawn_scraper(move || async move {
+        // Spawn a lightweight signal handler that flips SHUTTING_DOWN so
+        // workers stop pulling new jobs and downgrade connection-error logs.
+        tokio::spawn(async {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
+                if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = sigterm.recv() => {}
+                    }
+                } else {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+            SHUTTING_DOWN.store(true, Ordering::SeqCst);
+            tracing::info!("shutdown signal received, sync workers will stop");
+        });
+
         if let Ok(db) = open_db() {
             match mangaread_core::db::fail_interrupted_sync_runs(&db) {
                 Ok(n) if n > 0 => tracing::warn!("marked {n} interrupted sync runs as failed"),
@@ -325,6 +518,10 @@ pub fn start_sync_loop(state: Arc<AppState>) {
             }
         }
         loop {
+            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                tracing::info!("sync loop: shutting down");
+                break;
+            }
             run_pass(&state).await;
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(SYNC_INTERVAL_SECS)) => {}
@@ -336,7 +533,140 @@ pub fn start_sync_loop(state: Arc<AppState>) {
     });
 }
 
-/// One full scan + sync pass.
+/// Process a queue of jobs using a work-stealing pool of persistent browser
+/// workers. Each worker reuses a single ChromeDriver session across up to
+/// [`MAX_JOBS_PER_DRIVER`] jobs before recycling, eliminating per-job browser
+/// startup overhead.
+fn run_job_pool(
+    state: &Arc<AppState>,
+    jobs: Vec<Job>,
+    workers: usize,
+    track_progress: bool,
+    progress_base: i64,
+) {
+    if jobs.is_empty() {
+        return;
+    }
+    let worker_count = workers.min(jobs.len()).max(1);
+    let queue = Arc::new(std::sync::Mutex::new(VecDeque::from(jobs)));
+    let completed = Arc::new(std::sync::atomic::AtomicI64::new(0));
+
+    let handles: Vec<_> = (0..worker_count)
+        .map(|worker_idx| {
+            let queue = queue.clone();
+            let state = state.clone();
+            let completed = completed.clone();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Runtime::new().expect("sync worker rt");
+                rt.block_on(async move {
+                    let Ok(db) = open_db() else {
+                        tracing::error!("sync worker {worker_idx}: failed to open DB");
+                        return;
+                    };
+                    let engine = build_engine();
+                    let mut driver: Option<thirtyfour::WebDriver> = None;
+                    let mut jobs_on_driver: usize = 0;
+
+                    loop {
+                        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            tracing::debug!(
+                                "sync worker {worker_idx}: shutting down, stopping"
+                            );
+                            break;
+                        }
+                        let next_job = queue
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .pop_front();
+                        let Some(job) = next_job else {
+                            break;
+                        };
+
+                        if driver.is_none() || jobs_on_driver >= MAX_JOBS_PER_DRIVER {
+                            if let Some(old) = driver.take() {
+                                let _ = old.quit().await;
+                            }
+                            match create_webdriver(build_chrome_caps()).await {
+                                Ok(d) => {
+                                    driver = Some(d);
+                                    jobs_on_driver = 0;
+                                }
+                                Err(e) => {
+                                    tracing::error!(
+                                        "sync worker {worker_idx}: WebDriver launch failed: {e}"
+                                    );
+                                    // Record failed run and stop this worker rather than spinning.
+                                    break;
+                                }
+                            }
+                        }
+
+                        if let Some(ref d) = driver {
+                            let mut res = run_job_with_driver(&job, &engine, d, &db).await;
+                            jobs_on_driver += 1;
+
+                            // Dead driver (chromedriver crashed, session lost):
+                            // recycle the browser and retry the job once.
+                            if let Err(ref msg) = res {
+                                if is_driver_dead_error(msg)
+                                    && !SHUTTING_DOWN.load(Ordering::Relaxed)
+                                {
+                                    tracing::warn!(
+                                        "sync worker {worker_idx}: driver died, recycling: {msg}"
+                                    );
+                                    if let Some(old) = driver.take() {
+                                        let _ = old.quit().await;
+                                    }
+                                    jobs_on_driver = 0;
+                                    match create_webdriver(build_chrome_caps()).await {
+                                        Ok(d) => {
+                                            driver = Some(d);
+                                            res = run_job_with_driver(
+                                                &job,
+                                                &engine,
+                                                driver.as_ref().unwrap(),
+                                                &db,
+                                            )
+                                            .await;
+                                            jobs_on_driver += 1;
+                                        }
+                                        Err(e) => {
+                                            tracing::error!(
+                                                "sync worker {worker_idx}: WebDriver relaunch failed: {e}"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            if let Ok(n) = &res {
+                                warm_chapter_if_needed(Some(state.clone()), &db, &job, *n);
+                            }
+                        }
+
+                        if track_progress {
+                            let done = progress_base
+                                + completed.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                + 1;
+                            state.auto_sync.lock().await.current = done;
+                        }
+                    }
+
+                    if let Some(old) = driver.take() {
+                        let _ = old.quit().await;
+                    }
+                });
+            })
+        })
+        .collect();
+
+    for h in handles {
+        let _ = h.join();
+    }
+}
+
+/// One full scan + manga + chapter sync pass. After catalog sync, all
+/// chapters without scraped pages are fetched and their images pre-warmed
+/// in the background so readers never wait on a cold cache.
 async fn run_pass(state: &Arc<AppState>) {
     {
         let mut p = state.auto_sync.lock().await;
@@ -345,18 +675,27 @@ async fn run_pass(state: &Arc<AppState>) {
         p.current = 0;
     }
 
+    let concurrency = scraper_concurrency();
     let disabled = open_db()
         .map(|db| disabled_sources(&db))
         .unwrap_or_default();
 
-    // ── 1. Scan each enabled source ──
-    for source in source_names() {
-        if !disabled.contains(&source) {
-            let _ = run_job(Job::Scan(source)).await;
-        }
+    // ── 1. Scan all enabled sources in parallel ──
+    let scan_jobs: Vec<Job> = source_names()
+        .into_iter()
+        .filter(|source| !disabled.contains(source))
+        .map(Job::Scan)
+        .collect();
+    run_job_pool(state, scan_jobs, concurrency, false, 0);
+
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        tracing::info!("sync loop: shutting down after scan phase");
+        let mut p = state.auto_sync.lock().await;
+        p.running = false;
+        return;
     }
 
-    // ── 2. Manga needing sync ──
+    // ── 2. Manga needing metadata/chapter-list sync ──
     let manga_ids = match open_db().map_err(|e| e.to_string()).and_then(|db| {
         let _ = mangaread_core::db::prune_sync_runs(&db, SYNC_HISTORY_DAYS);
         mangaread_core::db::list_manga_ids_needing_sync(&db, STALE_MINUTES, &disabled)
@@ -368,40 +707,92 @@ async fn run_pass(state: &Arc<AppState>) {
             Vec::new()
         }
     };
-    let total = manga_ids.len();
-    tracing::info!("sync loop: syncing {total} manga (max {MAX_CONCURRENT_SYNCS} concurrent)");
-    state.auto_sync.lock().await.total = total as i64;
+    let manga_total = manga_ids.len() as i64;
+    tracing::info!("sync loop: syncing {manga_total} manga ({concurrency} persistent workers)");
+    state.auto_sync.lock().await.total = manga_total;
 
-    // ── 3. Sync in parallel on OS threads (rusqlite is !Send) ──
-    let completed = Arc::new(std::sync::atomic::AtomicI64::new(0));
-    for chunk in manga_ids.chunks(MAX_CONCURRENT_SYNCS) {
-        let handles: Vec<_> = chunk
-            .iter()
-            .map(|&mid| {
-                let state = state.clone();
-                let completed = completed.clone();
-                std::thread::spawn(move || {
-                    let rt = tokio::runtime::Runtime::new().expect("sync worker rt");
-                    rt.block_on(async move {
-                        let _ = run_job(Job::Manga(mid)).await;
-                        let done = completed.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                        state.auto_sync.lock().await.current = done;
-                    });
+    let manga_jobs: Vec<Job> = manga_ids.into_iter().map(Job::Manga).collect();
+    run_job_pool(state, manga_jobs, concurrency, true, 0);
+
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        tracing::info!("sync loop: shutting down after manga phase");
+        let mut p = state.auto_sync.lock().await;
+        p.running = false;
+        return;
+    }
+
+    // ── 3. Chapters needing page sync (eager background scrape + warm) ──
+    let mut chapters_done: i64 = 0;
+    match scraper_chapter_batch() {
+        Some(batch) => {
+            // Single batch mode: respect the explicit env override.
+            let chapter_ids = open_db()
+                .map_err(|e| e.to_string())
+                .and_then(|db| {
+                    mangaread_core::db::list_chapters_needing_pages(&db, batch, &disabled)
+                        .map_err(|e| e.to_string())
                 })
-            })
-            .collect();
-        for h in handles {
-            let _ = h.join();
+                .unwrap_or_else(|e| {
+                    tracing::error!("sync loop: could not list chapters needing pages: {e}");
+                    Vec::new()
+                });
+            let n = chapter_ids.len() as i64;
+            if n > 0 {
+                tracing::info!("sync loop: scraping {n} chapters needing pages");
+                state.auto_sync.lock().await.total = manga_total + n;
+                let chapter_jobs: Vec<Job> =
+                    chapter_ids.into_iter().map(Job::Chapter).collect();
+                run_job_pool(state, chapter_jobs, concurrency, true, manga_total);
+                chapters_done = n;
+            }
+        }
+        None => {
+            // Loop batches until no unscraped chapters remain.
+            loop {
+                if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                    tracing::info!("sync loop: shutting down during chapter phase");
+                    break;
+                }
+                let chapter_ids = open_db()
+                    .map_err(|e| e.to_string())
+                    .and_then(|db| {
+                        mangaread_core::db::list_chapters_needing_pages(
+                            &db,
+                            CHAPTER_BATCH_DEFAULT,
+                            &disabled,
+                        )
+                        .map_err(|e| e.to_string())
+                    })
+                    .unwrap_or_else(|e| {
+                        tracing::error!("sync loop: could not list chapters needing pages: {e}");
+                        Vec::new()
+                    });
+                if chapter_ids.is_empty() {
+                    break;
+                }
+                let n = chapter_ids.len() as i64;
+                tracing::info!(
+                    "sync loop: scraping batch of {n} chapters ({chapters_done} done so far)"
+                );
+                state.auto_sync.lock().await.total = manga_total + chapters_done + n;
+                let chapter_jobs: Vec<Job> =
+                    chapter_ids.into_iter().map(Job::Chapter).collect();
+                run_job_pool(state, chapter_jobs, concurrency, true, manga_total + chapters_done);
+                chapters_done += n;
+            }
         }
     }
 
     if let Ok(db) = open_db() {
         refresh_search_index(&db);
     }
+
     let mut p = state.auto_sync.lock().await;
     p.running = false;
     p.last_finished = Some(crate::auth::now_utc_string());
-    tracing::info!("sync loop: pass complete ({total} manga)");
+    tracing::info!(
+        "sync loop: pass complete ({manga_total} manga, {chapters_done} chapters)"
+    );
 }
 
 #[cfg(test)]

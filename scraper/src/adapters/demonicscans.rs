@@ -1,11 +1,31 @@
 use async_trait::async_trait;
 use mangaread_core::{ChapterListing, MangaInfo, MangaListing};
 use selectrs::{Html, Selector};
+use std::sync::LazyLock;
 use thirtyfour::prelude::*;
 use tracing;
 
 use crate::adapter::SiteAdapter;
 use crate::adapters::helpers;
+
+static SEL_MANGA_LINK: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href*='/manga/']").unwrap());
+static SEL_IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img").unwrap());
+static SEL_TITLE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("h1").unwrap());
+static SEL_DESC: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("meta[name='description']").unwrap());
+static SEL_AUTHOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".author, .artist, [class*='author']").unwrap());
+static SEL_COVER: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("img[class*='cover'], .manga-cover img, img[class*='thumbnail'], #manga-page img")
+        .unwrap()
+});
+static SEL_CHAPTER: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("#chapters-list a, a.chplinks, a[href*='chapter=']").unwrap());
+static SEL_PAGE_IMG: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".imgholder, img[class*='page-image'], .reader-img img, #reader img, .chapter-content img, img[alt*='page']")
+        .unwrap()
+});
 
 /// Adapter for [Demonicscans.org](https://demonicscans.org).
 ///
@@ -27,78 +47,89 @@ impl SiteAdapter for DemonicscansAdapter {
     }
 
     async fn discover_manga(&self, driver: &WebDriver) -> anyhow::Result<Vec<MangaListing>> {
-        driver.goto("https://demonicscans.org/index.php").await?;
-        helpers::wait_for_page(driver, "demonicscans index").await;
+        let max_pages = helpers::discovery_pages();
+        let link_selector = &*SEL_MANGA_LINK;
+        let img_selector = &*SEL_IMG;
 
-        let page_source = driver.source().await?;
-        tracing::info!(
-            "page source fetched ({} bytes), parsing HTML...",
-            page_source.len()
-        );
-        let document = Html::parse_document(&page_source);
-
-        // Find manga entry links
-        let link_selector = Selector::parse("a[href*='/manga/']").unwrap();
-        let img_selector = Selector::parse("img").unwrap();
+        let mut urls = vec!["https://demonicscans.org/index.php".to_string()];
+        for page in 1..=max_pages {
+            urls.push(format!("https://demonicscans.org/manga.php?list={page}"));
+        }
 
         let mut manga = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let mut skipped = 0u32;
-        for element in document.select(&link_selector) {
-            let href = element.value().attr("href").unwrap_or("");
-            // Skip non-manga links
-            if href.len() < 10 || href == "/" || !href.contains("/manga/") {
-                skipped += 1;
-                continue;
+
+        for (idx, url) in urls.iter().enumerate() {
+            if let Err(e) = driver.goto(url).await {
+                if idx == 0 {
+                    return Err(e.into());
+                }
+                tracing::warn!("demonicscans catalog page {url} failed: {e}");
+                break;
             }
+            helpers::wait_for_page(driver, &format!("demonicscans catalog {}", idx + 1)).await;
 
-            // Make full URL
-            let detail_url = if href.starts_with("http") {
-                href.to_string()
-            } else {
-                format!("https://demonicscans.org{}", href)
-            };
+            let page_source = driver.source().await?;
+            let document = Html::parse_document(&page_source);
+            let before = manga.len();
 
-            // Try to get title from element text or alt text of child img
-            let title = element.text().collect::<String>().trim().to_string();
-            let title = if title.is_empty() {
-                element
+            for element in document.select(&link_selector) {
+                let href = element.value().attr("href").unwrap_or("");
+                if href.len() < 10 || href == "/" || !href.contains("/manga/") {
+                    skipped += 1;
+                    continue;
+                }
+
+                let detail_url = if href.starts_with("http") {
+                    href.to_string()
+                } else {
+                    format!("https://demonicscans.org{}", href)
+                };
+
+                if !seen.insert(detail_url.clone()) {
+                    continue;
+                }
+
+                let title = element.text().collect::<String>().trim().to_string();
+                let title = if title.is_empty() {
+                    element
+                        .select(&img_selector)
+                        .next()
+                        .and_then(|img| img.value().attr("alt"))
+                        .unwrap_or("Unknown")
+                        .to_string()
+                } else {
+                    title
+                };
+
+                let cover_url = element
                     .select(&img_selector)
                     .next()
-                    .and_then(|img| img.value().attr("alt"))
-                    .unwrap_or("Unknown")
-                    .to_string()
-            } else {
-                title
-            };
+                    .and_then(|img| img.value().attr("src"))
+                    .map(|s| {
+                        if s.starts_with("http") {
+                            s.to_string()
+                        } else {
+                            format!("https://demonicscans.org{}", s)
+                        }
+                    });
 
-            let cover_url = element
-                .select(&img_selector)
-                .next()
-                .and_then(|img| img.value().attr("src"))
-                .map(|s| {
-                    if s.starts_with("http") {
-                        s.to_string()
-                    } else {
-                        format!("https://demonicscans.org{}", s)
-                    }
+                manga.push(MangaListing {
+                    title,
+                    detail_url,
+                    cover_url,
                 });
+            }
 
-            tracing::debug!(
-                "found manga: title=\"{}\" url={} cover={}",
-                title,
-                detail_url,
-                cover_url.as_deref().unwrap_or("none"),
-            );
-
-            manga.push(MangaListing {
-                title,
-                detail_url,
-                cover_url,
-            });
+            // Stop paginating catalog pages once a page yields no new entries.
+            if idx > 0 && manga.len() == before {
+                break;
+            }
         }
 
         tracing::info!(
-            "discovery complete: {} manga found ({} links skipped)",
+            "discovery complete: {} unique manga found ({} links skipped)",
             manga.len(),
             skipped
         );
@@ -117,43 +148,35 @@ impl SiteAdapter for DemonicscansAdapter {
         let document = Html::parse_document(&page_source);
 
         // Extract title from the page
-        let title_sel = Selector::parse("h1").unwrap();
         let title = document
-            .select(&title_sel)
+            .select(&*SEL_TITLE)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
         // Extract description
-        let desc_sel = Selector::parse("meta[name='description']").unwrap();
         let description = document
-            .select(&desc_sel)
+            .select(&*SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
             .map(|s| s.to_string());
 
         // Extract author
-        let author_sel = Selector::parse(".author, .artist, [class*='author']").unwrap();
         let author = document
-            .select(&author_sel)
+            .select(&*SEL_AUTHOR)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string());
 
         // Extract cover image
-        let cover_sel = Selector::parse(
-            "img[class*='cover'], .manga-cover img, img[class*='thumbnail'], #manga-page img",
-        )
-        .unwrap();
         let cover_url = document
-            .select(&cover_sel)
+            .select(&*SEL_COVER)
             .next()
             .and_then(|e| e.value().attr("src"))
             .map(|s| helpers::make_absolute(self.base_url(), s));
 
         // Extract chapter links
-        let ch_sel = Selector::parse("#chapters-list a, a.chplinks, a[href*='chapter=']").unwrap();
         let chapters: Vec<ChapterListing> = document
-            .select(&ch_sel)
+            .select(&*SEL_CHAPTER)
             .filter_map(|e| {
                 let href = e.value().attr("href")?;
                 let text = e.text().collect::<String>().trim().to_string();
@@ -203,44 +226,50 @@ impl SiteAdapter for DemonicscansAdapter {
         driver.goto(chapter_url).await?;
         helpers::wait_for_page(driver, "demonicscans chapter").await;
 
+        const JS_EXTRACT: &str = r#"
+            const sel = ".imgholder, img[class*='page-image'], .reader-img img, #reader img, .chapter-content img, img[alt*='page']";
+            let urls = Array.from(document.querySelectorAll(sel))
+                .map(el => el.getAttribute('src') || el.getAttribute('data-src') || '')
+                .filter(Boolean);
+            if (urls.length === 0) {
+                urls = Array.from(document.querySelectorAll('img'))
+                    .map(el => el.getAttribute('src') || '')
+                    .filter(u => u && !u.includes('logo') && !u.includes('icon') && !u.includes('avatar'));
+            }
+            return urls;
+        "#;
+        if let Some(raw_urls) = helpers::eval_string_list(driver, JS_EXTRACT).await {
+            if !raw_urls.is_empty() {
+                let pages: Vec<String> = raw_urls
+                    .into_iter()
+                    .map(|u| helpers::make_absolute(self.base_url(), &u))
+                    .collect();
+                tracing::debug!("fast DOM extraction: {} pages found", pages.len());
+                return Ok(pages);
+            }
+        }
+
         let page_source = driver.source().await?;
-        tracing::info!(
-            "page source fetched ({} bytes), parsing HTML...",
-            page_source.len()
-        );
         let document = Html::parse_document(&page_source);
 
-        // Try multiple selector patterns for chapter images
-        let img_sel = Selector::parse(
-            ".imgholder, img[class*='page-image'], .reader-img img, #reader img, .chapter-content img, img[alt*='page']"
-        ).unwrap();
-
         let mut pages: Vec<String> = Vec::new();
-        for img in document.select(&img_sel) {
+        for img in document.select(&*SEL_PAGE_IMG) {
             if let Some(src) = img
                 .value()
                 .attr("src")
                 .or_else(|| img.value().attr("data-src"))
             {
-                let url = helpers::make_absolute(self.base_url(), src);
-                tracing::debug!("found page image via primary selector: {url}");
-                pages.push(url);
+                pages.push(helpers::make_absolute(self.base_url(), src));
             }
         }
 
-        // Fallback: try all img tags
         if pages.is_empty() {
-            tracing::warn!("primary selectors found no images, trying fallback (all img tags)");
-            let all_img = Selector::parse("img").unwrap();
-            for img in document.select(&all_img) {
+            for img in document.select(&*SEL_IMG) {
                 if let Some(src) = img.value().attr("src") {
                     if src.contains("logo") || src.contains("icon") || src.contains("avatar") {
-                        tracing::debug!("skipping non-page image: {src}");
                         continue;
                     }
-                    let url = helpers::make_absolute(self.base_url(), src);
-                    tracing::debug!("found page image via fallback: {url}");
-                    pages.push(url);
+                    pages.push(helpers::make_absolute(self.base_url(), src));
                 }
             }
         }
