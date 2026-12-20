@@ -780,19 +780,32 @@ pub fn update_series_title(conn: &Connection, series_id: i64, title: &str) -> Re
     Ok(())
 }
 
+/// Maximum chapters per series in recent/updates lists, so one series
+/// receiving many chapters at once cannot fill the whole list.
+const MAX_CHAPTERS_PER_SERIES: i64 = 4;
+
 /// Get the most recently scraped chapters with their series info.
 pub fn list_recent_chapters(conn: &Connection, limit: i64) -> Result<Vec<RecentChapter>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.number, c.title, c.url, c.created_at,
-                m.id, m.series_id, s.title, COALESCE(s.cover_override, m.cover_url)
-         FROM chapters c
-         JOIN manga m ON m.id = c.manga_id
-         JOIN series s ON s.id = m.series_id
-         WHERE s.hidden_at IS NULL
-         ORDER BY c.created_at DESC
+        "WITH ranked AS (
+             SELECT c.id, c.number, c.title, c.url, c.created_at,
+                    m.id AS manga_id, m.series_id, s.title AS series_title,
+                    COALESCE(s.cover_override, m.cover_url) AS cover_url,
+                    ROW_NUMBER() OVER (PARTITION BY m.series_id
+                                       ORDER BY c.created_at DESC, c.id DESC) AS rn
+             FROM chapters c
+             JOIN manga m ON m.id = c.manga_id
+             JOIN series s ON s.id = m.series_id
+             WHERE s.hidden_at IS NULL
+         )
+         SELECT id, number, title, url, created_at,
+                manga_id, series_id, series_title, cover_url
+         FROM ranked
+         WHERE rn <= ?2
+         ORDER BY created_at DESC, id DESC
          LIMIT ?1",
     )?;
-    let rows = stmt.query_map(rusqlite::params![limit], |row| {
+    let rows = stmt.query_map(rusqlite::params![limit, MAX_CHAPTERS_PER_SERIES], |row| {
         Ok(RecentChapter {
             chapter_id: row.get(0)?,
             chapter_number: row.get(1)?,
@@ -2189,29 +2202,41 @@ pub fn library_updates(
     limit: i64,
 ) -> Result<Vec<RecentChapter>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.number, c.title, c.url, c.created_at,
-                m.id, m.series_id, s.title, COALESCE(s.cover_override, m.cover_url)
-         FROM chapters c
-         JOIN manga m ON m.id = c.manga_id
-         JOIN series s ON s.id = m.series_id
-         JOIN bookmarks b ON b.series_id = s.id AND b.user_id = ?1
-         WHERE s.hidden_at IS NULL AND b.shelf != 'dropped'
-         ORDER BY c.created_at DESC, c.id DESC
+        "WITH ranked AS (
+             SELECT c.id, c.number, c.title, c.url, c.created_at,
+                    m.id AS manga_id, m.series_id, s.title AS series_title,
+                    COALESCE(s.cover_override, m.cover_url) AS cover_url,
+                    ROW_NUMBER() OVER (PARTITION BY m.series_id
+                                       ORDER BY c.created_at DESC, c.id DESC) AS rn
+             FROM chapters c
+             JOIN manga m ON m.id = c.manga_id
+             JOIN series s ON s.id = m.series_id
+             JOIN bookmarks b ON b.series_id = s.id AND b.user_id = ?1
+             WHERE s.hidden_at IS NULL AND b.shelf != 'dropped'
+         )
+         SELECT id, number, title, url, created_at,
+                manga_id, series_id, series_title, cover_url
+         FROM ranked
+         WHERE rn <= ?3
+         ORDER BY created_at DESC, id DESC
          LIMIT ?2",
     )?;
-    let rows = stmt.query_map(rusqlite::params![user_id, limit], |row| {
-        Ok(RecentChapter {
-            chapter_id: row.get(0)?,
-            chapter_number: row.get(1)?,
-            chapter_title: row.get(2)?,
-            chapter_url: row.get(3)?,
-            created_at: row.get(4)?,
-            manga_id: row.get(5)?,
-            series_id: row.get(6)?,
-            series_title: row.get(7)?,
-            cover_url: row.get(8)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        rusqlite::params![user_id, limit, MAX_CHAPTERS_PER_SERIES],
+        |row| {
+            Ok(RecentChapter {
+                chapter_id: row.get(0)?,
+                chapter_number: row.get(1)?,
+                chapter_title: row.get(2)?,
+                chapter_url: row.get(3)?,
+                created_at: row.get(4)?,
+                manga_id: row.get(5)?,
+                series_id: row.get(6)?,
+                series_title: row.get(7)?,
+                cover_url: row.get(8)?,
+            })
+        },
+    )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Error::from)
 }
@@ -3140,6 +3165,43 @@ mod tests {
         set_shelf(&conn, u, dropped, Shelf::Dropped).unwrap();
         let ups = library_updates(&conn, u, 10).unwrap();
         assert_eq!(ups.iter().map(|c| c.series_id).collect::<Vec<_>>(), [kept]);
+    }
+
+    #[test]
+    fn list_recent_chapters_caps_at_four_per_series() {
+        let conn = mem();
+        // Series A: 8 chapters, Series B: 1 chapter.
+        let chapters_a: Vec<f64> = (1..=8).map(|n| n as f64).collect();
+        let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
+        let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
+        let rows = list_recent_chapters(&conn, 100).unwrap();
+        let count_a = rows.iter().filter(|r| r.series_id == a).count();
+        let count_b = rows.iter().filter(|r| r.series_id == b).count();
+        assert_eq!(count_a, 4, "series A is capped at 4 chapters");
+        assert_eq!(count_b, 1, "series B still appears");
+        // Newest first: the 4 kept from A are chapters 8,7,6,5.
+        let nums_a: Vec<f64> = rows
+            .iter()
+            .filter(|r| r.series_id == a)
+            .map(|r| r.chapter_number)
+            .collect();
+        assert_eq!(nums_a, [8.0, 7.0, 6.0, 5.0]);
+    }
+
+    #[test]
+    fn library_updates_caps_at_four_per_series() {
+        let conn = mem();
+        let u = create_user(&conn, &new_user("u@x.io", Role::Member)).unwrap();
+        let chapters_a: Vec<f64> = (1..=8).map(|n| n as f64).collect();
+        let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
+        let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
+        set_shelf(&conn, u, a, Shelf::Reading).unwrap();
+        set_shelf(&conn, u, b, Shelf::Reading).unwrap();
+        let rows = library_updates(&conn, u, 100).unwrap();
+        let count_a = rows.iter().filter(|r| r.series_id == a).count();
+        let count_b = rows.iter().filter(|r| r.series_id == b).count();
+        assert_eq!(count_a, 4, "series A is capped at 4 chapters");
+        assert_eq!(count_b, 1, "series B still appears");
     }
 
     #[test]
