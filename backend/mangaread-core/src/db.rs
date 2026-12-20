@@ -660,7 +660,10 @@ pub fn browse_series(
 
 /// Rebuild the full-text index from series and their source entries.
 ///
-/// A full rebuild is a single statement and takes milliseconds at the
+/// Descriptions are added separately so that source SEO templates stay out:
+/// indexed, they would make words like "free" match most of the catalog.
+///
+/// A full rebuild takes milliseconds at the
 /// 1-20-reader scale this app targets, so it runs at boot, after scans, at
 /// the end of each sync pass, and after admin catalog edits, instead of
 /// per-row triggers spread over every write path (KISS).
@@ -668,16 +671,31 @@ pub fn rebuild_search_index(conn: &Connection) -> Result<(), Error> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM series_search", [])?;
     tx.execute(
-        "INSERT INTO series_search (series_id, title, other_titles, authors, description)
-         SELECT s.id, s.title,
+        "INSERT INTO series_search (rowid, series_id, title, other_titles, authors, description)
+         SELECT s.id, s.id, s.title,
                 COALESCE(group_concat(DISTINCT m.title), ''),
                 COALESCE(group_concat(DISTINCT m.author), ''),
-                COALESCE(MAX(m.description), '')
+                ''
          FROM series s
          LEFT JOIN manga m ON m.series_id = s.id
          GROUP BY s.id",
         [],
     )?;
+    {
+        let mut select = tx.prepare(
+            "SELECT series_id, description FROM manga
+             WHERE series_id IS NOT NULL AND description IS NOT NULL",
+        )?;
+        let mut update =
+            tx.prepare("UPDATE series_search SET description = ?2 WHERE rowid = ?1")?;
+        let mut rows = select.query([])?;
+        while let Some(row) = rows.next()? {
+            let description: String = row.get(1)?;
+            if let Some(text) = crate::domain::clean_description(&description) {
+                update.execute(rusqlite::params![row.get::<_, i64>(0)?, text])?;
+            }
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -2729,6 +2747,34 @@ mod tests {
             assert_eq!(seen, expected, "{sort:?}");
         }
         assert!(browse_series(&conn, BrowseSort::Title, Some("garbage"), 2).is_ok());
+    }
+
+    #[test]
+    fn search_ignores_source_templates_in_descriptions() {
+        let conn = mem();
+        seed_series(&conn, "Alpha", &[("a", None, &[1.0])]);
+        seed_series(&conn, "Beta", &[("b", None, &[1.0])]);
+        let describe = |source: &str, text: &str| {
+            conn.execute(
+                "UPDATE manga SET description = ?2 WHERE source = ?1",
+                [source, text],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            describe(
+                "a",
+                "Alpha chapters for free, don't miss out the latest updates."
+            ),
+            1
+        );
+        assert_eq!(describe("b", "A knight sets the dragon free."), 1);
+        rebuild_search_index(&conn).unwrap();
+        let hits = search_series_cards(&conn, "free", 10).unwrap();
+        assert_eq!(
+            hits.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+            ["Beta"]
+        );
     }
 
     #[test]
