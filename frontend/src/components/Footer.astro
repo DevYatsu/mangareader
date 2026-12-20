@@ -32,7 +32,7 @@ const footerLabel = (href: string, fallback: string) => {
 
     <nav class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-zinc-400" aria-label="Footer">
       {siteConfig.footerLinks.map((link) => (
-        <a href={link.href} class="transition hover:text-white">{footerLabel(link.href, link.label)}</a>
+        <a href={link.href} class="inline-flex items-center min-h-10 sm:min-h-6 rounded-md transition hover:text-white focus-visible:ring-2 focus-visible:ring-accent">{footerLabel(link.href, link.label)}</a>
       ))}
     </nav>
   </div>

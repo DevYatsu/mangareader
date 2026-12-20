@@ -1,0 +1,79 @@
+---
+import { siteConfig } from '../config/site';
+import type { Messages } from '../i18n';
+
+interface Props {
+  activeNav: 'home' | 'series' | 'library' | 'admin' | 'moderation' | 'none';
+  t: Messages;
+  signedIn: boolean;
+}
+
+const { activeNav, t, signedIn } = Astro.props;
+
+// Same condition as Navbar: the Library entry only exists when navLinks includes it.
+const showLibrary = siteConfig.navLinks.some((link) => link.key === 'library');
+
+const linkClass = (active: boolean) =>
+  [
+    'flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[11px] leading-tight transition-colors',
+    'focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+    active ? 'text-accent-text' : 'text-zinc-400',
+  ].join(' ');
+---
+
+<nav
+  aria-label={t.ui.menu}
+  class="fixed start-0 end-0 bottom-0 z-40 border-t border-white/10 bg-obsidian/95 backdrop-blur-xl [padding-bottom:env(safe-area-inset-bottom)] md:hidden"
+>
+  <ul class="flex">
+    <li class="flex-1">
+      <a href="/" aria-current={activeNav === 'home' ? 'page' : undefined} class={linkClass(activeNav === 'home')}>
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          <polyline points="9 22 9 12 15 12 15 22" />
+        </svg>
+        <span class="max-w-full truncate">{t.footer.home}</span>
+      </a>
+    </li>
+    <li class="flex-1">
+      <a href="/series" aria-current={activeNav === 'series' ? 'page' : undefined} class={linkClass(activeNav === 'series')}>
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+        </svg>
+        <span class="max-w-full truncate">{t.nav.browse}</span>
+      </a>
+    </li>
+    {showLibrary && (
+      <li class="flex-1">
+        <a href="/library" aria-current={activeNav === 'library' ? 'page' : undefined} class={linkClass(activeNav === 'library')}>
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          </svg>
+          <span class="max-w-full truncate">{t.nav.library}</span>
+        </a>
+      </li>
+    )}
+    <li class="flex-1">
+      {signedIn ? (
+        <a href="/settings" class={linkClass(false)}>
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.24-.455.594-.493.973a7.513 7.513 0 0 1 0 1.498c.038.38.2.732.493.973l1.003.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.37.49l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.454-.593.492-.973a7.513 7.513 0 0 1 0-1.498c-.038-.38-.2-.732-.493-.973l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.49l1.217.456c.355.133.75.072 1.076-.124.072-.044.146-.087.22-.128.331-.183.581-.495.644-.869l.213-1.281Z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+          </svg>
+          <span class="max-w-full truncate">{t.nav.settings}</span>
+        </a>
+      ) : (
+        <a href="/login" class={linkClass(false)}>
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+            <polyline points="10 17 15 12 10 7" />
+            <line x1="15" y1="12" x2="3" y2="12" />
+          </svg>
+          <span class="max-w-full truncate">{t.nav.signIn}</span>
+        </a>
+      )}
+    </li>
+  </ul>
+</nav>

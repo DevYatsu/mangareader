@@ -24,7 +24,7 @@ const { title, href, linkLabel } = Astro.props;
   {href && linkLabel && (
     <a
       href={href}
-      class="group inline-flex items-center gap-1 text-sm font-medium text-accent transition hover:text-accent-hover"
+      class="group inline-flex items-center gap-1 min-h-10 sm:min-h-6 rounded-md text-sm font-medium text-accent transition hover:text-accent-hover focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span>{linkLabel}</span>
       <span class="transition-transform group-hover:translate-x-0.5" aria-hidden="true">&rarr;</span>

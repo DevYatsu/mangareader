@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
+import TabBar from '../components/TabBar.astro';
 import type { MetaResponse } from '../lib/api';
 import { resolveTheme, siteConfig, themeStyleAttr } from '../config/site';
 import { resolveLocale, getMessages, isRtlLocale } from '../i18n';
@@ -40,7 +41,7 @@ const t = getMessages(locale);
 <html lang={locale} dir={isRtlLocale(locale) ? 'rtl' : 'ltr'} class="dark" style={themeStyleAttr(theme)}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content={description} />
     <meta name="theme-color" content={theme.background} />
     <meta property="og:type" content="website" />
@@ -54,7 +55,7 @@ const t = getMessages(locale);
     <link rel="icon" type="image/svg+xml" href={siteConfig.logoUrl || '/favicon.svg'} />
   </head>
   <body
-    class="min-h-dvh flex flex-col bg-obsidian text-zinc-100"
+    class="min-h-dvh flex flex-col bg-obsidian text-zinc-100 pb-[calc(4rem_+_env(safe-area-inset-bottom))] md:pb-0"
     data-user-id={meta.user ? String(meta.user.id) : undefined}
     data-search-shortcut={siteConfig.features.searchShortcut ? '1' : '0'}
   >
@@ -96,11 +97,13 @@ const t = getMessages(locale);
 
     <Footer siteTitle={meta.site_title} tagline={meta.tagline} t={t} />
 
+    <TabBar activeNav={activeNav} t={t} signedIn={!!meta.user} />
+
     <script id="ui-messages" type="application/json" is:inline set:html={JSON.stringify(t.ui)} />
 
     <div
       id="toast-root"
-      class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"
+      class="fixed start-4 end-4 bottom-[calc(5rem_+_env(safe-area-inset-bottom))] z-50 flex max-w-sm flex-col gap-2.5 pointer-events-none md:start-auto md:end-5 md:bottom-5"
       aria-live="polite"
     ></div>
 
