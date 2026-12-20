@@ -1,0 +1,154 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { fetchMeta } from '../../lib/api';
+import { getMessages, resolveLocale } from '../../i18n';
+
+const meta = await fetchMeta(Astro.request);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+---
+
+<BaseLayout title={t.auth.resetPasswordTitle} meta={meta} centered={true}>
+  <div class="mx-auto w-full max-w-md py-4">
+    <div class="rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-8 shadow-2xl shadow-black/60">
+      <div class="mb-6">
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white">{t.auth.resetPasswordTitle}</h1>
+      </div>
+
+      <div
+        id="reset-error"
+        role="alert"
+        class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+      />
+
+      <form
+        id="reset-form"
+        class="space-y-4"
+        data-token={Astro.params.token}
+        data-resetting={t.auth.resetting}
+        data-reset-password={t.auth.resetPasswordSubmit}
+        data-err-invalid-link={t.auth.errInvalidLink}
+        data-err-weak-password={t.auth.errWeakPassword}
+        data-err-generic={t.auth.errGeneric}
+        data-unreachable={t.auth.serverUnreachable}
+      >
+        <div class="space-y-1.5">
+          <label for="reset-password" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            {t.auth.newPassword}
+          </label>
+          <div class="relative">
+            <input
+              id="reset-password"
+              name="password"
+              type="password"
+              required
+              minlength="8"
+              autocomplete="new-password"
+              class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 pe-12 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            />
+            <button
+              type="button"
+              data-password-toggle="reset-password"
+              data-label-show={t.auth.showPassword}
+              data-label-hide={t.auth.hidePassword}
+              aria-pressed="false"
+              aria-label={t.auth.showPassword}
+              class="absolute end-1 top-1/2 inline-flex min-h-10 min-w-10 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 transition hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <svg data-icon="show" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              <svg data-icon="hide" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="hidden size-5" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button
+          id="reset-submit"
+          type="submit"
+          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {t.auth.resetPasswordSubmit}
+        </button>
+      </form>
+
+      <p class="mt-5 text-center text-sm text-zinc-400">
+        <a
+          href="/login"
+          class="rounded font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {t.auth.backToSignIn}
+        </a>
+      </p>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const form = document.getElementById('reset-form') as HTMLFormElement | null;
+  const errBox = document.getElementById('reset-error');
+  const submitBtn = document.getElementById('reset-submit') as HTMLButtonElement | null;
+
+  // Accessible show/hide toggle for every password field on the page.
+  document.querySelectorAll<HTMLButtonElement>('[data-password-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.passwordToggle ?? '') as HTMLInputElement | null;
+      if (!input) return;
+      const visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(visible));
+      btn.setAttribute('aria-label', visible ? btn.dataset.labelHide ?? '' : btn.dataset.labelShow ?? '');
+      btn.querySelector('[data-icon="show"]')?.classList.toggle('hidden', visible);
+      btn.querySelector('[data-icon="hide"]')?.classList.toggle('hidden', !visible);
+    });
+  });
+
+  if (form && errBox && submitBtn) {
+    const strings = {
+      resetting: form.dataset.resetting || '',
+      resetPassword: form.dataset.resetPassword || '',
+      unreachable: form.dataset.unreachable || '',
+    };
+    // Server `code` values map to localised messages; the English `error`
+    // text is never displayed.
+    const errorMessages: Record<string, string> = {
+      invalid_link: form.dataset.errInvalidLink || '',
+      weak_password: form.dataset.errWeakPassword || '',
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+      submitBtn.disabled = true;
+      submitBtn.textContent = strings.resetting;
+
+      const password = (document.getElementById('reset-password') as HTMLInputElement).value;
+      const token = form.dataset.token || '';
+
+      try {
+        const res = await fetch(`/api/v1/auth/reset/${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.href = '/login?reset=1';
+          return;
+        }
+        errBox.textContent =
+          (typeof data.code === 'string' && errorMessages[data.code]) || form.dataset.errGeneric || '';
+        errBox.classList.remove('hidden');
+      } catch {
+        errBox.textContent = strings.unreachable;
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = strings.resetPassword;
+      }
+    });
+  }
+</script>

@@ -57,6 +57,7 @@ const t = getMessages(locale);
   <body
     class="min-h-dvh flex flex-col bg-obsidian text-zinc-100 pb-[calc(4rem_+_env(safe-area-inset-bottom))] md:pb-0"
     data-user-id={meta.user ? String(meta.user.id) : undefined}
+    data-sync-done={t.auth.syncDone}
     data-search-shortcut={siteConfig.features.searchShortcut ? '1' : '0'}
   >
     <a
@@ -70,13 +71,13 @@ const t = getMessages(locale);
       <div class="bg-accent/10 border-b border-accent/20 px-4 py-2.5">
         <div class="mx-auto flex max-w-7xl items-center justify-between gap-4">
           <p class="text-sm text-zinc-300">
-            First-time setup required — Create admin account
+            {t.auth.needsSetupBanner}
           </p>
           <a
             href="/setup"
             class="shrink-0 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover"
           >
-            Set up now
+            {t.auth.needsSetupAction}
           </a>
         </div>
       </div>
@@ -106,6 +107,18 @@ const t = getMessages(locale);
       class="fixed start-4 end-4 bottom-[calc(5rem_+_env(safe-area-inset-bottom))] z-50 flex max-w-sm flex-col gap-2.5 pointer-events-none md:start-auto md:end-5 md:bottom-5"
       aria-live="polite"
     ></div>
+
+    <script>
+      import { initDeviceSync } from '../lib/deviceSync';
+
+      // Move on-device reading data into the account once signed in. The user
+      // id travels on the body data attribute; the owner check inside
+      // deviceSync prevents cross-account leaks on shared devices.
+      const userId = document.body.dataset.userId;
+      if (userId) {
+        initDeviceSync(userId, document.body.dataset.syncDone ?? '');
+      }
+    </script>
 
     <script>
       if (document.body.dataset.searchShortcut === '1') {

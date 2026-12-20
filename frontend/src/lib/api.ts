@@ -21,6 +21,8 @@ export interface MetaResponse {
   oauth_providers: OAuthProviderDto[];
   user: UserDto | null;
   needs_setup?: boolean;
+  signup_mode: 'email' | 'direct' | 'closed';
+  password_reset: boolean;
 }
 
 export interface SeriesCardDto {
@@ -245,6 +247,8 @@ export const DEFAULT_META: MetaResponse = {
   oauth_providers: [],
   user: null,
   needs_setup: false,
+  signup_mode: 'closed',
+  password_reset: false,
 };
 
 // Short-lived cache for anonymous metadata requests so SSR avoids redundant
@@ -267,6 +271,9 @@ export async function fetchMeta(request: Request): Promise<MetaResponse> {
     ...res.data,
     site_title: res.data.site_title || siteConfig.name,
     tagline: res.data.tagline || siteConfig.tagline,
+    // Older backends may omit these; fail closed.
+    signup_mode: res.data.signup_mode ?? 'closed',
+    password_reset: res.data.password_reset ?? false,
   };
 
   if (!hasCookie && !merged.user) {
