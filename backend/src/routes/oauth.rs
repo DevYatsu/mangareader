@@ -118,15 +118,18 @@ pub async fn oauth_start(
     };
     let state_token = new_token();
     let url = oauth::authorize_url(&p, &oauth::base_url(), &state_token, &client_id);
-    let mut headers: Vec<(axum::http::HeaderName, String)> = vec![
-        (header::LOCATION, url),
-        (header::SET_COOKIE, state_cookie_value(&state_token, 600)),
-    ];
-    if let Some(next) = q.next {
-        let safe = safe_return_path(&next);
-        headers.push((header::SET_COOKIE, next_cookie_value(&safe, 600)));
-    }
-    (StatusCode::SEE_OTHER, AppendHeaders(headers), "").into_response()
+    // Always written, so an abandoned attempt's path cannot leak into this one.
+    let next = safe_return_path(q.next.as_deref().unwrap_or("/"));
+    (
+        StatusCode::SEE_OTHER,
+        AppendHeaders([
+            (header::LOCATION, url),
+            (header::SET_COOKIE, state_cookie_value(&state_token, 600)),
+            (header::SET_COOKIE, next_cookie_value(&next, 600)),
+        ]),
+        "",
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]

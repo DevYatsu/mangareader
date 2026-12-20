@@ -57,33 +57,68 @@ impl RateLimiter {
     }
 }
 
-/// The requesting client's IP as a string, for rate-limit keys.
+/// How many clients' worth of hits one untrusted peer may forward.
+const PEER_FACTOR: usize = 10;
+
+/// The requesting client's address, for rate-limit keys.
 ///
-/// `X-Forwarded-For` is trusted only when `MANGAREAD_TRUST_PROXY=1`;
-/// otherwise any client could forge it to dodge limits.
-pub struct ClientIp(pub String);
+/// The bundled frontend proxies every browser request, so the socket peer is
+/// usually the frontend and the visitor is the last `X-Forwarded-For` entry.
+/// That entry is only proven with `MANGAREAD_TRUST_PROXY=1`; without it a
+/// visitor may forge it, so the peer is capped as well.
+pub struct ClientIp {
+    ip: String,
+    untrusted_peer: Option<String>,
+}
+
+impl ClientIp {
+    /// Record a hit for this client under `scope`; `false` when over `limit`.
+    pub fn allow(&self, rl: &RateLimiter, scope: &str, limit: usize, window: Duration) -> bool {
+        if !rl.allow(&format!("{scope}:ip:{}", self.ip), limit, window) {
+            return false;
+        }
+        self.untrusted_peer.as_ref().is_none_or(|peer| {
+            rl.allow(&format!("{scope}:peer:{peer}"), limit * PEER_FACTOR, window)
+        })
+    }
+
+    fn resolve(peer: String, forwarded: Option<&str>, trust_proxy: bool) -> Self {
+        // The last entry is the one the nearest proxy added; earlier ones are
+        // whatever the client sent.
+        let last = forwarded
+            .and_then(|v| v.rsplit(',').next())
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        match last {
+            Some(ip) => ClientIp {
+                ip: ip.to_string(),
+                untrusted_peer: (!trust_proxy).then_some(peer),
+            },
+            None => ClientIp {
+                ip: peer,
+                untrusted_peer: None,
+            },
+        }
+    }
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        if std::env::var("MANGAREAD_TRUST_PROXY").as_deref() == Ok("1")
-            && let Some(first) = parts
-                .headers
-                .get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-        {
-            return Ok(ClientIp(first.to_string()));
-        }
-        let ip = parts
+        let peer = parts
             .extensions
             .get::<axum::extract::ConnectInfo<SocketAddr>>()
             .map(|c| c.0.ip().to_string())
             .unwrap_or_else(|| "unknown".to_string());
-        Ok(ClientIp(ip))
+        let forwarded = parts
+            .headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok());
+        let trust = std::env::var("MANGAREAD_TRUST_PROXY").as_deref() == Ok("1");
+        Ok(Self::resolve(peer, forwarded, trust))
     }
 }
 
@@ -112,5 +147,34 @@ mod tests {
         assert!(rl.allow("k", 2, w));
         assert!(rl.allow("k", 2, w));
         assert!(!rl.check("k", 2, w), "two recorded hits exhaust the limit");
+    }
+
+    #[test]
+    fn visitors_behind_the_frontend_have_separate_limits() {
+        let rl = RateLimiter::default();
+        let w = Duration::from_secs(3600);
+        let client = |xff| ClientIp::resolve("10.0.0.2".into(), Some(xff), false);
+        assert!(client("1.1.1.1").allow(&rl, "s", 1, w));
+        assert!(!client("1.1.1.1").allow(&rl, "s", 1, w));
+        assert!(
+            !client("9.9.9.9, 1.1.1.1").allow(&rl, "s", 1, w),
+            "a client-sent prefix does not dodge the limit"
+        );
+        assert!(client("2.2.2.2").allow(&rl, "s", 1, w));
+    }
+
+    #[test]
+    fn forged_addresses_are_capped_per_peer_unless_the_proxy_is_trusted() {
+        let w = Duration::from_secs(3600);
+        for (trust, expected) in [(false, PEER_FACTOR), (true, PEER_FACTOR + 5)] {
+            let rl = RateLimiter::default();
+            let passed = (0..PEER_FACTOR + 5)
+                .filter(|i| {
+                    ClientIp::resolve("10.0.0.2".into(), Some(&format!("1.1.1.{i}")), trust)
+                        .allow(&rl, "s", 1, w)
+                })
+                .count();
+            assert_eq!(passed, expected);
+        }
     }
 }

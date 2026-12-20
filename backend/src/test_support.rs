@@ -130,6 +130,8 @@ impl TestApp {
             .find(|c| c.starts_with(crate::auth::SESSION_COOKIE) && !c.contains("Max-Age=0"))
             .map(|c| c.split(';').next().unwrap().to_string());
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        // Let background mail tasks run before the test looks at the mailbox.
+        tokio::task::yield_now().await;
         Res {
             status,
             session,

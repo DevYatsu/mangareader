@@ -77,7 +77,7 @@ pub struct RegisterRequest {
 /// creates the account immediately; closed mode refuses.
 pub async fn register(
     State(state): State<Arc<AppState>>,
-    ClientIp(ip): ClientIp,
+    client: ClientIp,
     Json(body): Json<RegisterRequest>,
 ) -> Response {
     let mode = {
@@ -115,10 +115,7 @@ pub async fn register(
                     "Password must be at least 8 characters.",
                 );
             }
-            if !state
-                .rate_limiter
-                .allow(&format!("register:{ip}"), DIRECT_PER_IP, HOUR)
-            {
+            if !client.allow(&state.rate_limiter, "register", DIRECT_PER_IP, HOUR) {
                 return error_response(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
@@ -191,10 +188,7 @@ pub async fn register(
                     "Enter a valid email address.",
                 );
             }
-            if !state
-                .rate_limiter
-                .allow(&format!("ip:{ip}"), MAILS_PER_IP, HOUR)
-            {
+            if !client.allow(&state.rate_limiter, "mail", MAILS_PER_IP, HOUR) {
                 return error_response(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
@@ -207,7 +201,8 @@ pub async fn register(
                 .rate_limiter
                 .allow(&format!("mail:{email}"), MAILS_PER_ADDRESS, HOUR)
             {
-                send_signup_or_reset_mail(&state, &email).await;
+                // In the background, so the mail server does not delay the reply.
+                tokio::spawn(async move { send_signup_or_reset_mail(&state, &email).await });
             }
             Json(serde_json::json!({ "ok": true, "signed_in": false })).into_response()
         }
@@ -404,7 +399,7 @@ pub struct ForgotRequest {
 /// account. The reply is identical either way, so it reveals nothing.
 pub async fn forgot(
     State(state): State<Arc<AppState>>,
-    ClientIp(ip): ClientIp,
+    client: ClientIp,
     Json(body): Json<ForgotRequest>,
 ) -> Response {
     let email = normalize_email(&body.email);
@@ -426,10 +421,7 @@ pub async fn forgot(
             "Password reset by email is not configured.",
         );
     }
-    if !state
-        .rate_limiter
-        .allow(&format!("ip:{ip}"), MAILS_PER_IP, HOUR)
-    {
+    if !client.allow(&state.rate_limiter, "mail", MAILS_PER_IP, HOUR) {
         return error_response(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
@@ -440,7 +432,9 @@ pub async fn forgot(
         .rate_limiter
         .allow(&format!("mail:{email}"), MAILS_PER_ADDRESS, HOUR)
     {
-        send_reset_mail(&state, &email).await;
+        // In the background: waiting for the mail server only when the
+        // account exists would reveal it through the response time.
+        tokio::spawn(async move { send_reset_mail(&state, &email).await });
     }
     Json(serde_json::json!({ "ok": true })).into_response()
 }

@@ -757,7 +757,7 @@ pub async fn auth_login(
                 state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
                 return (
                     StatusCode::UNAUTHORIZED,
-                    Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),
+                    Json(serde_json::json!({ "ok": false, "code": "invalid_credentials", "error": "Invalid email or password" })),
                 )
                     .into_response();
             }
@@ -767,14 +767,14 @@ pub async fn auth_login(
         state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),
+            Json(serde_json::json!({ "ok": false, "code": "invalid_credentials", "error": "Invalid email or password" })),
         )
             .into_response();
     }
     if found.4 {
         return (
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "ok": false, "error": "This account is suspended." })),
+            Json(serde_json::json!({ "ok": false, "code": "suspended", "error": "This account is suspended." })),
         )
             .into_response();
     }
