@@ -92,6 +92,10 @@ function groupBySeries(chapters: RecentChapterDto[]): SeriesChapterGroup[] {
     }
     group.chapters.push(ch);
   }
+  // A batch sync stamps all its chapters alike: show the highest numbers, not the oldest.
+  for (const group of groups) {
+    group.chapters.sort((a, b) => b.chapter_number - a.chapter_number);
+  }
   return groups;
 }
 
@@ -363,7 +367,7 @@ const isRecent = (dt: string) => {
                       href={`/series/${group.series_id}`}
                       class="inline-flex min-h-[40px] items-center rounded-xl border border-white/[0.08] bg-obsidian/60 px-3 py-1.5 text-xs font-semibold text-accent-text transition hover:border-accent-border hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[32px]"
                     >
-                      +{group.chapters.length - MAX_GROUP_CHAPTERS}
+                      <span dir="ltr">+{group.chapters.length - MAX_GROUP_CHAPTERS}</span>
                     </a>
                   </li>
                 )}
@@ -482,7 +486,7 @@ const isRecent = (dt: string) => {
                       return (
                         <a
                           href={`/read/${ch.manga_id}/${ch.chapter_id}`}
-                          class="group/chip inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-accent-border hover:bg-accent-soft hover:text-accent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          class="group/chip inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-medium text-zinc-300 sm:min-h-[32px] transition hover:border-accent-border hover:bg-accent-soft hover:text-accent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           {recent && (
                             <span class="new-dot h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
@@ -503,9 +507,9 @@ const isRecent = (dt: string) => {
                     {group.chapters.length > MAX_GROUP_CHAPTERS && (
                       <a
                         href={`/series/${group.series_id}`}
-                        class="inline-flex items-center rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-semibold text-accent-text transition hover:border-accent-border hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        class="inline-flex min-h-[40px] items-center rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-semibold sm:min-h-[32px] text-accent-text transition hover:border-accent-border hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
-                        +{group.chapters.length - MAX_GROUP_CHAPTERS}
+                        <span dir="ltr">+{group.chapters.length - MAX_GROUP_CHAPTERS}</span>
                       </a>
                     )}
                   </div>
