@@ -98,6 +98,7 @@ const firstPageHref = buildHref({ after: null });
           data-sort-added={t.series.sortAdded}
           data-sort-title={t.series.sortTitle}
           data-next-page={t.series.nextPage}
+          data-pagination={t.ui.pagination}
           class="flex w-full max-w-sm items-center gap-2"
         >
           {list.sort !== 'updated' && <input type="hidden" name="sort" value={list.sort} />}
@@ -206,7 +207,7 @@ const firstPageHref = buildHref({ after: null });
         </div>
 
         {(after || nextHref) && (
-          <nav class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
+          <nav class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label={t.ui.pagination}>
             <div>
               {after && (
                 <a
@@ -307,7 +308,7 @@ const firstPageHref = buildHref({ after: null });
     // Live results always show the first page, so only "next" can exist here.
     function paginationHtml(next: string | null): string {
       if (!next) return '';
-      return `<nav class="mt-8 flex items-center justify-end border-t border-white/[0.06] pt-6" aria-label="Pagination"><a href="${buildUrl({ after: next }).replace(/&/g, '&amp;')}" class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">${nextPageLabel}<span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span></a></nav>`;
+      return `<nav class="mt-8 flex items-center justify-end border-t border-white/[0.06] pt-6" aria-label="${form!.dataset.pagination}"><a href="${buildUrl({ after: next }).replace(/&/g, '&amp;')}" class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">${nextPageLabel}<span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span></a></nav>`;
     }
 
     function showNoMatch(q: string) {

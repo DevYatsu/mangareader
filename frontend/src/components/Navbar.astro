@@ -44,7 +44,7 @@ const loginHref = Astro.url.pathname === '/login' ? '/login' : `/login?next=${en
         </span>
       </a>
 
-      <nav class="hidden md:flex items-center gap-0.5" aria-label="Primary">
+      <nav class="hidden md:flex items-center gap-0.5" aria-label={t.ui.navMain}>
         {links.map((link) => {
           const active = activeNav === link.key;
           return (
@@ -215,7 +215,7 @@ const loginHref = Astro.url.pathname === '/login' ? '/login' : `/login?next=${en
         />
       </form>
     )}
-    <nav class="flex flex-col gap-1" aria-label="Mobile navigation">
+    <nav class="flex flex-col gap-1" aria-label={t.ui.navMobile}>
       {links.map((link) => {
         const active = activeNav === link.key;
         return (
