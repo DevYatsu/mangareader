@@ -46,6 +46,8 @@ pub struct MetaResponse {
     pub oauth_providers: Vec<OAuthProviderDto>,
     pub user: Option<UserDto>,
     pub needs_setup: bool,
+    pub signup_mode: &'static str,
+    pub password_reset: bool,
 }
 
 #[derive(Serialize)]
@@ -278,6 +280,12 @@ pub async fn meta(State(state): State<Arc<AppState>>, user: Option<AuthUser>) ->
         role: role_str(u.role).into(),
     });
     let needs_setup = mangaread_core::db::count_users(&db).unwrap_or(0) == 0;
+    let signup_mode = match crate::email::signup_mode(&db) {
+        crate::email::SignupMode::Email => "email",
+        crate::email::SignupMode::Direct => "direct",
+        crate::email::SignupMode::Closed => "closed",
+    };
+    let password_reset = crate::email::MailSettings::load(&db).is_some();
     let oauth_providers = crate::oauth::configured_providers()
         .into_iter()
         .map(|p| OAuthProviderDto {
@@ -307,6 +315,8 @@ pub async fn meta(State(state): State<Arc<AppState>>, user: Option<AuthUser>) ->
             oauth_providers,
             user: user_dto,
             needs_setup,
+            signup_mode,
+            password_reset,
         }),
     )
         .into_response()
@@ -725,11 +735,26 @@ pub async fn auth_login(
     State(state): State<Arc<AppState>>,
     Json(form): Json<LoginRequest>,
 ) -> Response {
+    let email_key = format!("login_fail:{}", form.email.trim().to_lowercase());
+    const FAIL_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+    const MAX_FAILS: usize = 10;
+    if !state.rate_limiter.check(&email_key, MAX_FAILS, FAIL_WINDOW) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": "rate_limited",
+                "error": "Too many failed attempts. Please try again later."
+            })),
+        )
+            .into_response();
+    }
     let found = {
         let db = state.db.lock().await;
         match mangaread_core::db::find_user_by_email(&db, form.email.trim()) {
             Ok(u) => (u.id, u.name, u.role, u.password_hash, u.banned_at.is_some()),
             Err(_) => {
+                state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),
@@ -739,6 +764,7 @@ pub async fn auth_login(
         }
     };
     if !verify_password(&form.password, &found.3) {
+        state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),

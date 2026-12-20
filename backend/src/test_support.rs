@@ -17,6 +17,8 @@ pub struct TestApp {
     pub state: Arc<AppState>,
     /// The setup token armed at boot, exactly as `main` would.
     pub setup_token: Option<String>,
+    /// Every email the app "sent".
+    pub mailer: Arc<crate::email::MemoryMailer>,
 }
 
 /// A fresh app over an empty, initialized in-memory database, booted like
@@ -47,6 +49,7 @@ pub async fn test_app() -> TestApp {
         router: crate::app(state.clone()),
         state,
         setup_token: Some(setup_token),
+        mailer,
     }
 }
 
@@ -86,10 +89,18 @@ pub async fn app_with_admin() -> (TestApp, String) {
 /// A captured response: status and body text.
 pub struct Res {
     pub status: StatusCode,
+    /// `name=value` of the session cookie when the response sets one.
+    pub session: Option<String>,
     pub body: String,
 }
 
 impl TestApp {
+    /// Store a site setting as the admin would.
+    pub async fn set(&self, key: &str, value: &str) {
+        let db = self.state.db.lock().await;
+        mangaread_core::db::set_setting(&db, key, value, 1).unwrap();
+    }
+
     /// Register a member directly in the DB and return a session cookie.
     pub async fn member(&self, email: &str) -> (i64, String) {
         let db = self.state.db.lock().await;
@@ -111,9 +122,17 @@ impl TestApp {
     async fn send(&self, req: Request<Body>) -> Res {
         let res = self.router.clone().oneshot(req).await.expect("infallible");
         let status = res.status();
+        let session = res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|c| c.starts_with(crate::auth::SESSION_COOKIE) && !c.contains("Max-Age=0"))
+            .map(|c| c.split(';').next().unwrap().to_string());
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         Res {
             status,
+            session,
             body: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }

@@ -16,6 +16,7 @@ use crate::{
 };
 
 const STATE_COOKIE: &str = "oauth_state";
+const NEXT_COOKIE: &str = "oauth_next";
 
 /// State cookie header value. Mirrors `auth.rs`' `MANGAREAD_COOKIE_SECURE`
 /// decision so the state and session cookies share one convention.
@@ -35,6 +36,56 @@ fn state_cookie_with_secure(value: &str, max_age_secs: i64, secure: bool) -> Str
     cookie
 }
 
+/// Validate a `next` return path: must be a local absolute path (starts with
+/// a single `/`, no backslash, no control characters, at most 512 bytes).
+/// Anything else falls back to `/`.
+fn safe_return_path(raw: &str) -> String {
+    let path = raw.trim();
+    if path.len() > 512
+        || !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains('\\')
+        || path.chars().any(|c| c.is_control())
+    {
+        return "/".to_string();
+    }
+    path.to_string()
+}
+
+/// Return-path cookie header value. The path is percent-encoded so `;` and
+/// non-ASCII bytes cannot break the cookie header.
+fn next_cookie_value(value: &str, max_age_secs: i64) -> String {
+    let secure = std::env::var("MANGAREAD_COOKIE_SECURE").as_deref() == Ok("1");
+    let encoded: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    let mut cookie =
+        format!("{NEXT_COOKIE}={encoded}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}");
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
+
+/// Read and percent-decode the `oauth_next` cookie from request headers.
+fn next_from_headers(headers: &HeaderMap) -> Option<String> {
+    for raw in headers.get_all(axum::http::header::COOKIE).iter() {
+        let Ok(s) = raw.to_str() else { continue };
+        for part in s.split(';') {
+            let part = part.trim();
+            let Some((name, value)) = part.split_once('=') else {
+                continue;
+            };
+            if name.trim() == NEXT_COOKIE {
+                let decoded = form_urlencoded::parse(format!("x={value}").as_bytes())
+                    .next()
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default();
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
 fn error_page(_cfg: &crate::config::SiteConfig, msg: &str, _user: Option<&AuthUser>) -> Response {
     (
         StatusCode::BAD_REQUEST,
@@ -43,10 +94,21 @@ fn error_page(_cfg: &crate::config::SiteConfig, msg: &str, _user: Option<&AuthUs
         .into_response()
 }
 
+#[derive(Deserialize)]
+pub struct StartQuery {
+    next: Option<String>,
+}
+
 /// GET `/auth/{provider}` — set a state cookie, redirect to the provider.
 /// No state needed (pure redirect); `user` is accepted and ignored so logged-in
 /// users can link-state identically — the callback links by email when matched.
-pub async fn oauth_start(Path(provider_key): Path<String>, user: Option<AuthUser>) -> Response {
+/// An optional `?next=/path` is stored in a short-lived cookie and honoured
+/// by the callback as the post-login redirect target.
+pub async fn oauth_start(
+    Path(provider_key): Path<String>,
+    Query(q): Query<StartQuery>,
+    user: Option<AuthUser>,
+) -> Response {
     let _ = user;
     let Some(p) = Provider::from_key(&provider_key) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -56,15 +118,15 @@ pub async fn oauth_start(Path(provider_key): Path<String>, user: Option<AuthUser
     };
     let state_token = new_token();
     let url = oauth::authorize_url(&p, &oauth::base_url(), &state_token, &client_id);
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::LOCATION, url),
-            (header::SET_COOKIE, state_cookie_value(&state_token, 600)),
-        ],
-        "",
-    )
-        .into_response()
+    let mut headers: Vec<(axum::http::HeaderName, String)> = vec![
+        (header::LOCATION, url),
+        (header::SET_COOKIE, state_cookie_value(&state_token, 600)),
+    ];
+    if let Some(next) = q.next {
+        let safe = safe_return_path(&next);
+        headers.push((header::SET_COOKIE, next_cookie_value(&safe, 600)));
+    }
+    (StatusCode::SEE_OTHER, AppendHeaders(headers), "").into_response()
 }
 
 #[derive(Deserialize)]
@@ -144,13 +206,17 @@ pub async fn oauth_callback(
     } else {
         name
     };
+    // Honour the stored return path (validated again on read); default `/`.
+    let redirect_to = next_from_headers(&headers)
+        .map(|v| safe_return_path(&v))
+        .unwrap_or_else(|| "/".to_string());
     let db = state.db.lock().await;
     // 1. already linked → login
     if let Ok(u) = mangaread_core::db::find_user_by_oauth(&db, p.key(), &profile.provider_user_id) {
         if u.banned_at.is_some() {
             return fail("This account is suspended.");
         }
-        return open_session(&db, u.id, &format!("oauth:{}", p.key()));
+        return open_session(&db, u.id, &format!("oauth:{}", p.key()), &redirect_to);
     }
     // 2. matching verified email → link then login
     if let Ok(u) = mangaread_core::db::find_user_by_email(&db, &email) {
@@ -162,7 +228,7 @@ pub async fn oauth_callback(
         {
             return fail("Login with this provider failed.");
         }
-        return open_session(&db, u.id, &format!("oauth:{}", p.key()));
+        return open_session(&db, u.id, &format!("oauth:{}", p.key()), &redirect_to);
     }
     // 3. new account. Always a member: the first admin comes from `/setup`.
     let id = match mangaread_core::db::create_user(
@@ -181,19 +247,20 @@ pub async fn oauth_callback(
     {
         return fail("Login with this provider failed.");
     }
-    open_session(&db, id, &format!("oauth:{}", p.key()))
+    open_session(&db, id, &format!("oauth:{}", p.key()), &redirect_to)
 }
 
-/// Insert a remembered (30-day) session and redirect home with the cookie.
-/// The state cookie is cleared alongside. Both cookies are emitted through
-/// `AppendHeaders` because a raw `[(K, V); N]` array uses `HeaderMap::insert`,
-/// which replaces prior values of the same header key — the second `SET_COOKIE`
-/// would drop the session cookie.
+/// Insert a remembered (30-day) session and redirect to `redirect_to` with
+/// the cookie. The state and return-path cookies are cleared alongside.
+/// All cookies are emitted through `AppendHeaders` because a raw `[(K, V); N]`
+/// array uses `HeaderMap::insert`, which replaces prior values of the same
+/// header key — the second `SET_COOKIE` would drop the session cookie.
 /// `&MutexGuard<Connection>` coerces to `&Connection` via Deref at the call.
 fn open_session(
     db: &tokio::sync::MutexGuard<'_, rusqlite::Connection>,
     user_id: i64,
     device: &str,
+    redirect_to: &str,
 ) -> Response {
     let max_age = lifetime_for_remember(true);
     let token = new_token();
@@ -202,19 +269,21 @@ fn open_session(
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    open_session_response(set_cookie_value(&token, max_age))
+    open_session_response(set_cookie_value(&token, max_age), redirect_to)
 }
 
-/// Build the 303-home response carrying the session cookie and the cleared
-/// state cookie. Split out from [`open_session`] so the two-header behavior is
-/// unit-testable without a live provider or database.
-fn open_session_response(session_cookie: String) -> Response {
+/// Build the 303 response carrying the session cookie, the cleared state and
+/// return-path cookies, and the redirect location. Split out from
+/// [`open_session`] so the multi-header behavior is unit-testable without a
+/// live provider or database.
+fn open_session_response(session_cookie: String, redirect_to: &str) -> Response {
     (
         StatusCode::SEE_OTHER,
         AppendHeaders([
             (header::SET_COOKIE, session_cookie),
             (header::SET_COOKIE, state_cookie_value("", 0)),
-            (header::LOCATION, "/".to_string()),
+            (header::SET_COOKIE, next_cookie_value("", 0)),
+            (header::LOCATION, redirect_to.to_string()),
         ]),
         "",
     )
@@ -225,11 +294,11 @@ fn open_session_response(session_cookie: String) -> Response {
 mod tests {
     use super::*;
 
-    /// Regression: the response must carry BOTH `set-cookie` values, not one
-    /// that overwrote the other.
+    /// Regression: the response must carry ALL `set-cookie` values, not one
+    /// that overwrote the others.
     #[test]
-    fn session_response_keeps_both_cookies() {
-        let response = open_session_response(set_cookie_value("tok-1", 2592000));
+    fn session_response_keeps_all_cookies() {
+        let response = open_session_response(set_cookie_value("tok-1", 2592000), "/library");
         let cookies: Vec<&str> = response
             .headers()
             .get_all(header::SET_COOKIE)
@@ -238,8 +307,8 @@ mod tests {
             .collect();
         assert_eq!(
             cookies.len(),
-            2,
-            "expected two set-cookie headers: {cookies:?}"
+            3,
+            "expected three set-cookie headers: {cookies:?}"
         );
         assert!(
             cookies
@@ -251,8 +320,16 @@ mod tests {
                 .iter()
                 .any(|c| c.contains("oauth_state=;") && c.contains("Max-Age=0"))
         );
+        assert!(
+            cookies
+                .iter()
+                .any(|c| c.contains("oauth_next=;") && c.contains("Max-Age=0"))
+        );
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        assert_eq!(response.headers().get(header::LOCATION).unwrap(), "/");
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            "/library"
+        );
     }
 
     #[test]
@@ -273,5 +350,41 @@ mod tests {
         let cookie = state_cookie_value("", 0);
         assert!(cookie.contains("oauth_state=;"));
         assert!(cookie.contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn safe_return_path_rejects_open_redirects() {
+        assert_eq!(safe_return_path("/library"), "/library");
+        assert_eq!(safe_return_path("/"), "/");
+        assert_eq!(safe_return_path("https://evil.com"), "/");
+        assert_eq!(safe_return_path("//evil.com"), "/");
+        assert_eq!(safe_return_path("/\\evil"), "/");
+        assert_eq!(safe_return_path("/foo\r\nbar"), "/");
+        assert_eq!(safe_return_path("relative/path"), "/");
+        assert_eq!(safe_return_path(""), "/");
+        let long = format!("/{}", "a".repeat(600));
+        assert_eq!(safe_return_path(&long), "/");
+    }
+
+    #[test]
+    fn next_cookie_percent_encodes_and_roundtrips() {
+        let cookie = next_cookie_value("/foo;bar/baz?q=1", 600);
+        assert!(cookie.contains("oauth_next="));
+        assert!(cookie.contains("Max-Age=600"));
+        assert!(
+            !cookie.contains(";bar"),
+            "raw ; must not appear in the value"
+        );
+        // Simulate the browser sending the cookie back.
+        let value = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            axum::http::HeaderValue::from_str(&format!("oauth_next={value}")).unwrap(),
+        );
+        assert_eq!(
+            next_from_headers(&headers).as_deref(),
+            Some("/foo;bar/baz?q=1")
+        );
     }
 }
