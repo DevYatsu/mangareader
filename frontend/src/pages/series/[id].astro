@@ -98,7 +98,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
 
         <div class="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
           <!-- Breadcrumb -->
-          <nav class="mb-6 flex items-center gap-2 text-xs font-medium text-zinc-400" aria-label="Breadcrumb">
+          <nav class="mb-6 flex items-center gap-2 text-xs font-medium text-zinc-400" aria-label={t.ui.breadcrumb}>
             <a href="/" class="inline-flex min-h-6 items-center rounded transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">{t.footer.home}</a>
             <span class="text-zinc-400">/</span>
             <a href="/series" class="inline-flex min-h-6 items-center rounded transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">{t.nav.browse}</a>
@@ -310,7 +310,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
           {series.chapters.length > 0 && (
             <div class="flex flex-col gap-3 xl:flex-row xl:items-center">
               <!-- Filter Pills -->
-              <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter chapters">
+              <div class="flex flex-wrap items-center gap-2" role="group" aria-label={t.ui.filterChapters}>
                 <button
                   type="button"
                   class="chapter-filter-pill inline-flex min-h-[40px] items-center rounded-lg border border-accent-border bg-accent px-3 py-2 text-xs font-semibold text-accent-fg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -370,7 +370,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
         <noscript><style is:inline>.chapter-row { display: block !important; }</style></noscript>
         <!-- Chapter Range Pills (only when > 50 chapters): one scrollable row -->
         {chapterRanges.length > 0 && (
-          <div class="no-scrollbar mb-4 flex items-center gap-2 overflow-x-auto" role="group" aria-label="Chapter ranges">
+          <div class="no-scrollbar mb-4 flex items-center gap-2 overflow-x-auto" role="group" aria-label={t.ui.chapterRanges}>
             <button
               type="button"
               class="chapter-range-pill inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap rounded-lg border border-white/10 bg-surface px-3 py-1.5 text-xs font-semibold text-zinc-400 transition hover:border-white/20 hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -545,7 +545,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
   const toast = (msg: string, tone: 'success' | 'error' | 'info' = 'info') =>
     (window as any).showToast?.(msg, tone);
 
-  type ChapterProgress = { status: string; page?: number; updated?: string };
+  type ChapterProgress = { status: string; page?: number; updated?: string; num?: number };
   let state: Record<string, ChapterProgress> = {};
   if (seriesId) {
     try {
@@ -564,6 +564,21 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
     const parsed = Date.parse(trimmed);
     return Number.isNaN(parsed) ? 0 : parsed;
   };
+
+  // Build a lookup from chapter number to the newest progress entry for that
+  // number, regardless of which source copy (chapter id) it was saved under.
+  // Entries without a number are excluded; they only match by id.
+  function buildNumberLookup(): Map<number, { key: string; info: ChapterProgress }> {
+    const map = new Map<number, { key: string; info: ChapterProgress }>();
+    for (const [key, info] of Object.entries(state)) {
+      if (!info || typeof info.num !== 'number') continue;
+      const existing = map.get(info.num);
+      if (!existing || parseTs(info.updated) >= parseTs(existing.info.updated)) {
+        map.set(info.num, { key, info });
+      }
+    }
+    return map;
+  }
 
   let latestStarted: { href: string; num: string; updated: string } | null = null;
   let latestRead: { li: HTMLLIElement; ts: number } | null = null;
@@ -676,12 +691,25 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
     finishedCount = 0;
     if (list && seriesId) {
       const resumePrefix = list.getAttribute('data-resume-prefix') || '';
+      const numberLookup = buildNumberLookup();
       // The accent dot marks unread chapters only once the reader has read
       // something in this series; a never-opened series shows no dots.
       const hasRead = Object.values(state).some((info) => info?.status === 'started' || info?.status === 'finished');
       list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]').forEach((li) => {
         const cid = li.getAttribute('data-chapter-id');
-        const info = cid ? state['ch_' + cid] : null;
+        const chapterNum = Number(li.getAttribute('data-chapter-num'));
+        // Resolve the best progress entry for this row: first by its own
+        // chapter id, then by chapter number across all source copies. The
+        // newest updated timestamp wins.
+        let info = cid ? state['ch_' + cid] : null;
+        let isOwnId = true;
+        if (Number.isFinite(chapterNum)) {
+          const byNum = numberLookup.get(chapterNum);
+          if (byNum && (!info || parseTs(byNum.info.updated) > parseTs(info.updated))) {
+            info = byNum.info;
+            isOwnId = false;
+          }
+        }
         const dot = li.querySelector<HTMLElement>('.chapter-dot');
         const label = li.querySelector<HTMLElement>('.chapter-label');
         const resume = li.querySelector<HTMLElement>('.chapter-resume');
@@ -700,7 +728,9 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
         if (info?.status === 'started') {
           li.setAttribute('data-status', 'in-progress');
           li.classList.add('border-accent-border', 'bg-accent-soft', 'ring-1', 'ring-accent-border');
-          if (resume && typeof info.page === 'number') {
+          // Page counts differ between sources; only show the saved page when
+          // the entry belongs to this row's own chapter id.
+          if (resume && typeof info.page === 'number' && isOwnId) {
             resume.textContent = `${resumePrefix} ${info.page}`;
             resume.classList.remove('hidden');
             resume.classList.add('inline-flex');
@@ -982,7 +1012,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
       ? `<time class="text-zinc-400" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
       : '';
     const edited = c.edited ? `<span class="text-[10px] text-zinc-400">(${escapeHtml(ui.edited)})</span>` : '';
-    const hidden = c.hidden ? `<span class="text-[10px] text-amber-500">(hidden)</span>` : '';
+    const hidden = c.hidden ? `<span class="text-[10px] text-amber-500">${escapeHtml(ui.hidden)}</span>` : '';
     const revealLabel = commentsSection?.getAttribute('data-reveal-spoiler') || '';
     const bodyHtml = c.spoiler
       ? `<div class="relative mt-1.5"><p class="text-sm text-zinc-300 blur-sm select-none transition" data-spoiler-text>${escapeHtml(c.body)}</p><button type="button" data-reveal-spoiler class="mt-1 rounded text-xs font-semibold text-accent hover:text-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">${escapeHtml(revealLabel)}</button></div>`
@@ -995,7 +1025,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-display text-xs font-bold text-accent">${escapeHtml(initial)}</span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2 text-xs">
-              <span class="font-display font-semibold text-white">${escapeHtml(c.author || 'Reader')}</span>
+              <span class="font-display font-semibold text-white">${escapeHtml(c.author || ui.readerFallback)}</span>
               ${badge}
               ${dateHtml}
               ${edited}${hidden}
@@ -1114,8 +1144,9 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
   applyReadState();
   applyDefaultRange();
 
-  // Members: merge server progress into the in-memory read state (newer
-  // timestamp wins). Read-only; a failed fetch is silent.
+  // Members: merge ALL server progress entries into the in-memory read state
+  // (newer timestamp wins). Entries are not written back to localStorage.
+  // Read-only; a failed fetch is silent.
   if (loggedIn && seriesId && list) {
     fetch(`/api/progress?series_id=${encodeURIComponent(seriesId)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -1123,23 +1154,23 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
         const chapters = data?.chapters;
         if (!chapters || typeof chapters !== 'object') return;
         let changed = false;
-        list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]').forEach((li) => {
-          const cid = li.getAttribute('data-chapter-id');
-          const s = cid ? chapters[cid] : null;
-          if (!s || typeof s !== 'object') return;
+        for (const [cid, s] of Object.entries(chapters)) {
+          const entry = s as { status?: string; page?: number; updated_at?: string; number?: number } | null;
+          if (!entry || typeof entry !== 'object') continue;
           const key = 'ch_' + cid;
           const local = state[key];
-          const sTs = parseTs(typeof s.updated_at === 'string' ? s.updated_at : '');
+          const sTs = parseTs(typeof entry.updated_at === 'string' ? entry.updated_at : '');
           const lTs = parseTs(local?.updated);
           if (!local || sTs > lTs) {
             state[key] = {
-              status: typeof s.status === 'string' ? s.status : 'unread',
-              page: typeof s.page === 'number' ? s.page : undefined,
-              updated: typeof s.updated_at === 'string' ? s.updated_at : '',
+              status: typeof entry.status === 'string' ? entry.status : 'unread',
+              page: typeof entry.page === 'number' ? entry.page : undefined,
+              updated: typeof entry.updated_at === 'string' ? entry.updated_at : '',
+              num: typeof entry.number === 'number' ? entry.number : undefined,
             };
             changed = true;
           }
-        });
+        }
         if (changed) {
           applyReadState();
           applyDefaultRange();

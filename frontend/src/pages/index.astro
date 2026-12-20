@@ -193,7 +193,7 @@ const isRecent = (dt: string) => {
                   {t.series.continueCh} {formatChapter(resumeHero.chapter_number)}
                 </a>
                 <a href={heroSeriesHref} class={secondaryBtn}>
-                  {t.series.chaptersHeading}
+                  {t.series.viewSeries}
                 </a>
               </>
             ) : spotlight ? (
@@ -237,7 +237,7 @@ const isRecent = (dt: string) => {
                 const chapterLabel = item.is_next
                   ? `${t.home.nextPrefix} · ${t.home.chPrefix} ${formatChapter(item.chapter_number)}`
                   : item.page > 1
-                    ? `${t.home.chPrefix} ${formatChapter(item.chapter_number)} · p. ${item.page}`
+                    ? `${t.home.chPrefix} ${formatChapter(item.chapter_number)} ${t.ui.pageFragment.replace('{n}', String(item.page))}`
                     : `${t.home.chPrefix} ${formatChapter(item.chapter_number)}`;
                 return (
                   <a
@@ -521,6 +521,7 @@ const isRecent = (dt: string) => {
 
 <script>
   import { cardHtml } from '../lib/card';
+  import { formatChapter } from '../lib/time';
 
   // Featured row: native horizontal scroller with prev/next paging buttons.
   {
@@ -623,7 +624,7 @@ const isRecent = (dt: string) => {
                   href: `/read/${item.manga_id}/${item.chapter_id}${hash}`,
                   title: String(item.title || '?'),
                   coverUrl: item.cover_url ? String(item.cover_url) : null,
-                  subtitle: `${chPrefix} ${item.chapter_number}`,
+                  subtitle: `${chPrefix} ${formatChapter(item.chapter_number)}`,
                   progressPercent,
                 });
               })

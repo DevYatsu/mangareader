@@ -56,6 +56,7 @@ const payload = data
         loading: t.ui.loading,
         genericError: t.ui.genericError,
         commentPosted: t.ui.commentPosted,
+        readerFallback: t.ui.readerFallback,
       },
     }).replace(/</g, '\\u003c')
   : '{}';
@@ -314,20 +315,20 @@ const payload = data
                     <div class="relative flex flex-col items-center gap-3">
                       <span class="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-accent" aria-hidden="true" />
                       <span class="rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-300 shadow-lg">
-                        Loading page {page.index}...
+                        {t.reader.loadingPage.replace('{n}', String(page.index))}
                       </span>
                     </div>
                   </div>
                   <img
                     src={page.url}
-                    alt={`Page ${page.index}`}
+                    alt={t.reader.pageAlt.replace('{n}', String(page.index))}
                     loading={idx < 2 ? 'eager' : 'lazy'}
                     fetchpriority={idx < 2 ? 'high' : undefined}
                     decoding="async"
                     class="reader-page-img absolute inset-0 mx-auto block h-full w-full object-contain opacity-0 transition-opacity duration-300"
                   />
                   <div class="reader-page-error relative min-h-[65dvh] w-full flex-col items-center justify-center gap-3 py-16 text-center">
-                    <p class="text-xs text-zinc-400">Page {page.index} {t.reader.pageFailed}</p>
+                    <p class="text-xs text-zinc-400">{t.reader.pageFailedLoad.replace('{n}', String(page.index))}</p>
                     <button
                       type="button"
                       class="reader-retry-btn relative z-30 rounded-xl border border-accent-border bg-accent-soft px-4 py-2 text-xs font-semibold text-accent hover:border-accent cursor-pointer"
@@ -985,7 +986,7 @@ const payload = data
             const key = 'mangaread_read_' + cfg.seriesId;
             let state: Record<string, unknown> = {};
             try { state = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* ignore */ }
-            state['ch_' + cfg.chapterId] = { status, page, updated: new Date().toISOString() };
+            state['ch_' + cfg.chapterId] = { status, page, num: cfg.chapterNumber, updated: new Date().toISOString() };
             localStorage.setItem(key, JSON.stringify(state));
           }
           if (cfg.loggedIn) {
@@ -1456,7 +1457,7 @@ const payload = data
                 return `
                   <li class="py-4">
                     <div class="flex items-center gap-2 text-xs">
-                      <span class="font-display font-semibold text-white">${escapeHtml(c.author || 'Reader')}</span>
+                      <span class="font-display font-semibold text-white">${escapeHtml(c.author || cfg.strings.readerFallback)}</span>
                       ${dateHtml}
                     </div>
                     ${bodyHtml}

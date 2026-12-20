@@ -64,6 +64,7 @@ export interface SeriesListResponse {
   next: string | null;
   sort: string;
   q: string;
+  total: number | null;
 }
 
 export interface ChapterLinkDto {
