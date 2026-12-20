@@ -67,13 +67,12 @@ function collectProgress(sinceMs: number | null): MigrateProgressEntry[] {
   return entries;
 }
 
-function collectBookmarks(): (number | string)[] {
+function collectBookmarks(): number[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) ?? 'null');
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (id): id is number | string => typeof id === 'number' || typeof id === 'string',
-    );
+    // The API takes integers; one bad id would make it reject the whole transfer.
+    return parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0);
   } catch {
     return [];
   }
@@ -102,7 +101,7 @@ export function initDeviceSync(userId: string, successMessage: string): void {
   const bookmarks = collectBookmarks();
   if (progress.length === 0 && bookmarks.length === 0) return;
 
-  const requests: { bookmarks: (number | string)[]; progress: MigrateProgressEntry[] }[] = [];
+  const requests: { bookmarks: number[]; progress: MigrateProgressEntry[] }[] = [];
   if (progress.length === 0) {
     requests.push({ bookmarks, progress: [] });
   } else {
