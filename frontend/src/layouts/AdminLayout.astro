@@ -19,43 +19,43 @@ const tabs = [
     key: 'overview',
     href: '/admin',
     label: t.admin.overview,
-    description: 'Catalog totals, cache usage, and sync status.',
+    description: t.adminSite.layoutTabDescOverview,
   },
   {
     key: 'branding',
     href: '/admin/branding',
     label: t.admin.branding,
-    description: 'Site identity, colors, home sections, SEO, and legal pages.',
+    description: t.adminSite.layoutTabDescBranding,
   },
   {
     key: 'series',
     href: '/admin/series',
     label: t.admin.series,
-    description: 'Rename series, set covers, control visibility, or merge duplicates.',
+    description: t.adminSite.layoutTabDescSeries,
   },
   {
     key: 'sources',
     href: '/admin/sources',
     label: t.admin.sourcesCache,
-    description: 'Source health, manual scans, pausing, and image cache storage.',
+    description: t.adminSite.layoutTabDescSources,
   },
   {
     key: 'sync',
     href: '/admin/sync',
     label: t.admin.syncRuns,
-    description: 'Review sync activity, failures, progress, and retries.',
+    description: t.adminSite.layoutTabDescSync,
   },
   {
     key: 'users',
     href: '/admin/users',
     label: t.admin.users,
-    description: 'Manage roles and account access for registered users.',
+    description: t.adminSite.layoutTabDescUsers,
   },
   {
     key: 'email',
     href: '/admin/email',
     label: t.admin.email,
-    description: 'Configure outgoing email and email verification for sign-up.',
+    description: t.adminSite.layoutTabDescEmail,
   },
 ] as const;
 
@@ -63,21 +63,21 @@ const active = tabs.find((tab) => tab.key === activeTab) ?? tabs[0];
 
 const navGroups = [
   {
-    label: 'General',
+    label: t.adminSite.layoutGroupGeneral,
     items: tabs.filter((tab) => tab.key === 'overview' || tab.key === 'branding'),
   },
   {
-    label: 'Catalog',
+    label: t.adminSite.layoutGroupCatalog,
     items: tabs.filter((tab) => tab.key === 'series' || tab.key === 'sources' || tab.key === 'sync'),
   },
   {
-    label: 'Access & Mail',
+    label: t.adminSite.layoutGroupAccessMail,
     items: tabs.filter((tab) => tab.key === 'users' || tab.key === 'email'),
   },
 ];
 ---
 
-<BaseLayout title={`${title} · Admin`} meta={meta} activeNav="admin">
+<BaseLayout title={`${title} · ${t.nav.admin}`} meta={meta} activeNav="admin">
   <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
     <aside class="hidden lg:block">
       <div class="sticky top-24">
@@ -87,10 +87,10 @@ const navGroups = [
               <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
             </svg>
           </span>
-          <span class="text-sm font-semibold text-white">Admin console</span>
+          <span class="text-sm font-semibold text-white">{t.adminSite.layoutConsole}</span>
         </div>
 
-        <nav aria-label="Admin sections" class="space-y-6">
+        <nav aria-label={t.adminSite.layoutNavAria} class="space-y-6">
           {navGroups.map((group) => (
             <div>
               <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{group.label}</p>
@@ -139,7 +139,7 @@ const navGroups = [
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M19 12H5M11 18l-6-6 6-6" />
             </svg>
-            Back to site
+            {t.adminSite.layoutBackToSite}
           </a>
         </div>
       </div>
@@ -152,7 +152,7 @@ const navGroups = [
           id="admin-menu-btn"
           type="button"
           class="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-accent"
-          aria-label="Open admin navigation"
+          aria-label={t.adminSite.layoutOpenNavAria}
           aria-controls="admin-drawer"
           aria-haspopup="dialog"
         >
@@ -178,12 +178,12 @@ const navGroups = [
 
   <dialog
     id="admin-drawer"
-    aria-label="Admin navigation"
+    aria-label={t.adminSite.layoutDrawerAria}
     class="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none border-0 bg-transparent p-0 text-zinc-100 backdrop:bg-black/70 backdrop:backdrop-blur-sm lg:hidden"
   >
     <div class="absolute inset-y-0 start-0 w-72 max-w-[85vw] overflow-y-auto border-e border-white/[0.08] bg-obsidian p-4">
       <div class="mb-5 flex items-center justify-between px-1">
-        <span class="text-sm font-semibold text-white">Admin console</span>
+        <span class="text-sm font-semibold text-white">{t.adminSite.layoutConsole}</span>
         <button
           type="button"
           data-drawer-close
@@ -196,7 +196,7 @@ const navGroups = [
         </button>
       </div>
 
-      <nav aria-label="Admin sections" class="space-y-6">
+      <nav aria-label={t.adminSite.layoutNavAria} class="space-y-6">
         {navGroups.map((group) => (
           <div>
             <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{group.label}</p>
@@ -245,7 +245,7 @@ const navGroups = [
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M19 12H5M11 18l-6-6 6-6" />
           </svg>
-          Back to site
+          {t.adminSite.layoutBackToSite}
         </a>
       </div>
     </div>

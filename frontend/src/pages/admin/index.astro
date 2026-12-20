@@ -2,10 +2,14 @@
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { apiFetch, fetchMeta } from '../../lib/api';
 import { formatAbsoluteDate, relativeTime } from '../../lib/time';
+import { getMessages, resolveLocale } from '../../i18n';
 
 const meta = await fetchMeta(Astro.request);
-if (!meta.user) return Astro.redirect('/login');
+if (!meta.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
 if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+const locale = resolveLocale(Astro.request, meta.user.locale);
+const t = getMessages(locale);
 
 interface OverviewData {
   series_count: number;
@@ -43,103 +47,107 @@ const syncPct = stats.sync_total > 0
   ? Math.min(100, Math.round((stats.sync_current / stats.sync_total) * 100))
   : 0;
 const quickLinks = [
-  { href: '/admin/branding', title: 'Branding & identity', desc: 'Site title, colors, home sections, SEO, and legal pages.' },
-  { href: '/admin/series', title: 'Series catalog', desc: 'Rename series, set cover overrides, control visibility, or merge duplicates.' },
-  { href: '/admin/sources', title: 'Sources & cache', desc: 'Check source health, start scans, and set image cache storage.' },
-  { href: '/admin/users', title: 'Users & roles', desc: 'Manage account roles and bans for registered users.' },
-  { href: '/admin/email', title: 'Email & sign-up', desc: 'Configure outgoing email and sign-up verification.' },
-  { href: '/mod/reports', title: 'Moderation queue', desc: 'Review reported comments and resolve open reports.' },
+  { href: '/admin/branding', title: t.adminSite.ovQlBrandingTitle, desc: t.adminSite.ovQlBrandingDesc },
+  { href: '/admin/series', title: t.adminSite.ovQlSeriesTitle, desc: t.adminSite.ovQlSeriesDesc },
+  { href: '/admin/sources', title: t.adminSite.ovQlSourcesTitle, desc: t.adminSite.ovQlSourcesDesc },
+  { href: '/admin/users', title: t.adminSite.ovQlUsersTitle, desc: t.adminSite.ovQlUsersDesc },
+  { href: '/admin/email', title: t.adminSite.ovQlEmailTitle, desc: t.adminSite.ovQlEmailDesc },
+  { href: '/mod/reports', title: t.admin.moderationQueue, desc: t.adminSite.ovQlReportsDesc },
 ];
 ---
 
-<AdminLayout title="Overview" meta={meta} activeTab="overview">
+<AdminLayout title={t.admin.overview} meta={meta} activeTab="overview">
   <div slot="actions" class="flex flex-wrap items-center gap-2">
     <a
       href="/admin/sync"
       class="rounded-lg border border-white/10 bg-surface px-3.5 py-2 text-sm font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:text-white"
     >
-      View sync runs
+      {t.adminSite.ovViewSyncRuns}
     </a>
     <button
       id="admin-run-sync-btn"
       type="button"
       class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+      data-triggering={t.adminSite.ovTriggering}
+      data-synced={t.adminSite.ovSyncTriggered}
+      data-failed={t.adminSite.ovSyncTriggerFailed}
+      data-unreachable={t.auth.serverUnreachable}
     >
-      Run Full Sync Now
+      {t.adminSite.ovRunSync}
     </button>
   </div>
 
   <div class="space-y-6">
     <section>
-      <h2 class="mb-3 text-sm font-semibold text-white">Site at a glance</h2>
+      <h2 class="mb-3 text-sm font-semibold text-white">{t.adminSite.ovGlanceTitle}</h2>
       <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <article class="rounded-xl border border-white/[0.08] bg-surface p-4">
-          <p class="text-xs font-medium text-zinc-500">Series</p>
+          <p class="text-xs font-medium text-zinc-500">{t.admin.series}</p>
           <p class="mt-1.5 text-2xl font-semibold tabular-nums text-white">{stats.series_count}</p>
-          <p class="mt-1 text-xs text-zinc-500">Grouped catalog titles</p>
+          <p class="mt-1 text-xs text-zinc-500">{t.adminSite.ovStatSeriesHint}</p>
         </article>
         <article class="rounded-xl border border-white/[0.08] bg-surface p-4">
-          <p class="text-xs font-medium text-zinc-500">Chapters</p>
+          <p class="text-xs font-medium text-zinc-500">{t.adminSite.ovStatChapters}</p>
           <p class="mt-1.5 text-2xl font-semibold tabular-nums text-white">{stats.chapter_count}</p>
-          <p class="mt-1 text-xs text-zinc-500">Available to read</p>
+          <p class="mt-1 text-xs text-zinc-500">{t.adminSite.ovStatChaptersHint}</p>
         </article>
         <article class="rounded-xl border border-white/[0.08] bg-surface p-4">
-          <p class="text-xs font-medium text-zinc-500">Users</p>
+          <p class="text-xs font-medium text-zinc-500">{t.admin.users}</p>
           <p class="mt-1.5 text-2xl font-semibold tabular-nums text-white">{stats.user_count}</p>
-          <p class="mt-1 text-xs text-zinc-500">Registered accounts</p>
+          <p class="mt-1 text-xs text-zinc-500">{t.adminSite.ovStatUsersHint}</p>
         </article>
         <article class="rounded-xl border border-white/[0.08] bg-surface p-4">
-          <p class="text-xs font-medium text-zinc-500">Open reports</p>
+          <p class="text-xs font-medium text-zinc-500">{t.adminSite.ovStatOpenReports}</p>
           <p class="mt-1.5 text-2xl font-semibold tabular-nums text-accent">{stats.open_reports}</p>
-          <p class="mt-1 text-xs text-zinc-500">Waiting for review</p>
+          <p class="mt-1 text-xs text-zinc-500">{t.adminSite.ovStatReportsHint}</p>
         </article>
         <article class="col-span-2 rounded-xl border border-white/[0.08] bg-surface p-4 md:col-span-1">
-          <p class="text-xs font-medium text-zinc-500">Image cache</p>
+          <p class="text-xs font-medium text-zinc-500">{t.adminSite.ovStatImageCache}</p>
           <p class="mt-1.5 text-xl font-semibold tabular-nums text-white">
             {stats.cache_used_mb} <span class="text-xs font-normal text-zinc-400">/ {stats.cache_cap_mb} MiB</span>
           </p>
-          <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-obsidian" role="progressbar" aria-label="Image cache used" aria-valuemin="0" aria-valuemax="100" aria-valuenow={cachePct}>
+          <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-obsidian" role="progressbar" aria-label={t.adminSite.ovCacheUsedAria} aria-valuemin="0" aria-valuemax="100" aria-valuenow={cachePct}>
             <div class="h-full rounded-full bg-accent" style={`width: ${cachePct}%`} />
           </div>
-          <p class="mt-2 text-xs text-zinc-500">{cachePct}% of the storage limit</p>
+          <p class="mt-2 text-xs text-zinc-500">{t.adminSite.ovCacheLimitPct.replace('{pct}', String(cachePct))}</p>
         </article>
       </div>
     </section>
 
     <section class="rounded-xl border border-white/[0.08] bg-surface p-5">
       <div class="flex flex-wrap items-center gap-2.5">
-        <h2 class="text-sm font-semibold text-white">Background sync</h2>
+        <h2 class="text-sm font-semibold text-white">{t.adminSite.ovSyncHeading}</h2>
         <span class:list={[
           'rounded-full px-2 py-0.5 text-xs font-medium',
           stats.sync_running ? 'bg-accent-soft text-accent' : 'bg-emerald-500/15 text-emerald-300',
         ]}>
-          {stats.sync_running ? 'Running now' : 'Idle'}
+          {stats.sync_running ? t.adminSite.ovSyncRunning : t.adminSite.ovSyncIdle}
         </span>
       </div>
       <p class="mt-1.5 text-sm text-zinc-400">
         {stats.sync_running
-          ? `Sync in progress: ${stats.sync_current} of ${stats.sync_total}`
-          : 'No sync pass is currently running'}
+          ? t.adminSite.ovSyncInProgress.replace('{current}', String(stats.sync_current)).replace('{total}', String(stats.sync_total))
+          : t.adminSite.ovSyncNotRunning}
       </p>
       <p class="mt-1 text-xs text-zinc-500">
         {stats.sync_last_finished ? (
           <>
-            Last completed:{' '}
-            <time datetime={stats.sync_last_finished} title={formatAbsoluteDate(stats.sync_last_finished)}>
-              {relativeTime(stats.sync_last_finished)}
+            {t.adminSite.ovSyncLastCompleted}{' '}
+            <time datetime={stats.sync_last_finished} title={formatAbsoluteDate(stats.sync_last_finished, locale)}>
+              {relativeTime(stats.sync_last_finished, locale)}
             </time>
           </>
         ) : (
-          'No completed pass yet'
+          t.adminSite.ovSyncNoCompleted
         )}
       </p>
       {stats.sync_running && (
         <div class="mt-4 max-w-md">
           <div class="flex justify-between text-xs text-zinc-500">
-            <span>Progress</span>
+            <span>{t.ui.progress}</span>
             <span class="font-medium text-zinc-300 tabular-nums">{syncPct}%</span>
           </div>
-          <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-obsidian" role="progressbar" aria-label="Full sync progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={syncPct}>
+          <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-obsidian" role="progressbar" aria-label={t.adminSite.ovSyncProgressAria} aria-valuemin="0" aria-valuemax="100" aria-valuenow={syncPct}>
             <div class="h-full rounded-full bg-accent transition-all" style={`width: ${syncPct}%`} />
           </div>
         </div>
@@ -147,7 +155,7 @@ const quickLinks = [
     </section>
 
     <section>
-      <h2 class="mb-3 text-sm font-semibold text-white">Manage the site</h2>
+      <h2 class="mb-3 text-sm font-semibold text-white">{t.adminSite.ovManageTitle}</h2>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {quickLinks.map((card) => (
           <a
@@ -171,20 +179,27 @@ const quickLinks = [
 </AdminLayout>
 
 <script>
-  document.getElementById('admin-run-sync-btn')?.addEventListener('click', async (event) => {
+  const syncBtn = document.getElementById('admin-run-sync-btn');
+  syncBtn?.addEventListener('click', async (event) => {
     const button = event.currentTarget as HTMLButtonElement;
+    const strings = {
+      triggering: button.dataset.triggering ?? '',
+      synced: button.dataset.synced ?? '',
+      failed: button.dataset.failed ?? '',
+      unreachable: button.dataset.unreachable ?? '',
+    };
     const originalLabel = button.textContent ?? '';
     button.disabled = true;
-    button.textContent = 'Triggering…';
+    button.textContent = strings.triggering;
     try {
       const res = await fetch('/api/v1/admin/sync/run', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       (window as any).showToast?.(
-        res.ok ? 'Full sync triggered' : data.error || 'Could not trigger sync',
+        res.ok ? strings.synced : data.error || strings.failed,
         res.ok ? 'success' : 'error',
       );
     } catch {
-      (window as any).showToast?.('Could not reach the server', 'error');
+      (window as any).showToast?.(strings.unreachable, 'error');
     } finally {
       button.disabled = false;
       button.textContent = originalLabel;

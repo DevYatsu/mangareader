@@ -1,10 +1,14 @@
 ---
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { apiFetch, fetchMeta } from '../../lib/api';
+import { getMessages, resolveLocale } from '../../i18n';
 
 const meta = await fetchMeta(Astro.request);
-if (!meta.user) return Astro.redirect('/login');
+if (!meta.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
 if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+const locale = resolveLocale(Astro.request, meta.user.locale);
+const t = getMessages(locale);
 
 interface BrandingData {
   site_title: string;
@@ -31,19 +35,26 @@ const b: BrandingData = res.data ?? {
 const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b.home_sections;
 ---
 
-<AdminLayout title="Branding" meta={meta} activeTab="branding">
-  <form id="branding-form" class="space-y-6">
+<AdminLayout title={t.admin.branding} meta={meta} activeTab="branding">
+  <form
+    id="branding-form"
+    class="space-y-6"
+    data-saving={t.adminSite.sharedSaving}
+    data-saved={t.adminSite.brSaved}
+    data-failed={t.adminSite.brSaveFailed}
+    data-unreachable={t.auth.serverUnreachable}
+  >
     <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
       <div class="border-b border-white/[0.06] px-5 py-4">
-        <h2 class="text-sm font-semibold text-white">Identity & colors</h2>
-        <p class="mt-0.5 text-xs text-zinc-500">Control how the site looks and how its name appears.</p>
+        <h2 class="text-sm font-semibold text-white">{t.adminSite.brIdentityTitle}</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">{t.adminSite.brIdentityDesc}</p>
       </div>
 
       <div class="divide-y divide-white/[0.06] px-5">
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-title" class="block text-sm font-medium text-zinc-200">Site title</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Shown in the header and browser title.</p>
+            <label for="b-title" class="block text-sm font-medium text-zinc-200">{t.adminSite.brSiteTitleLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brSiteTitleHint}</p>
           </div>
           <div>
             <input id="b-title" type="text" required maxlength="64" value={b.site_title}
@@ -53,8 +64,8 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-tagline" class="block text-sm font-medium text-zinc-200">Tagline</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">A short description used around the site.</p>
+            <label for="b-tagline" class="block text-sm font-medium text-zinc-200">{t.adminSite.brTaglineLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brTaglineHint}</p>
           </div>
           <div>
             <input id="b-tagline" type="text" maxlength="160" value={b.site_tagline}
@@ -64,12 +75,12 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-accent" class="block text-sm font-medium text-zinc-200">Accent color</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Used for buttons, links, and highlights.</p>
+            <label for="b-accent" class="block text-sm font-medium text-zinc-200">{t.adminSite.brAccentLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brAccentHint}</p>
           </div>
           <div>
             <div class="flex items-center gap-2.5">
-              <input id="b-accent-picker" type="color" value={b.site_accent} aria-label="Choose accent color"
+              <input id="b-accent-picker" type="color" value={b.site_accent} aria-label={t.adminSite.brChooseAccentAria}
                 class="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-white/10 bg-obsidian p-1" />
               <input id="b-accent" type="text" value={b.site_accent}
                 class="min-w-0 flex-1 rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-100 focus:border-accent focus:outline-none" />
@@ -79,12 +90,12 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-bg" class="block text-sm font-medium text-zinc-200">Background color</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">The main page background; surface colors are derived from it.</p>
+            <label for="b-bg" class="block text-sm font-medium text-zinc-200">{t.adminSite.brBgLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brBgHint}</p>
           </div>
           <div>
             <div class="flex items-center gap-2.5">
-              <input id="b-bg-picker" type="color" value={b.site_bg} aria-label="Choose background color"
+              <input id="b-bg-picker" type="color" value={b.site_bg} aria-label={t.adminSite.brChooseBgAria}
                 class="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-white/10 bg-obsidian p-1" />
               <input id="b-bg" type="text" value={b.site_bg}
                 class="min-w-0 flex-1 rounded-lg border border-white/10 bg-obsidian px-3 py-2 font-mono text-sm text-zinc-100 focus:border-accent focus:outline-none" />
@@ -94,22 +105,22 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <span class="block text-sm font-medium text-zinc-200">Home sections</span>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Choose which sections appear on the home page.</p>
+            <span class="block text-sm font-medium text-zinc-200">{t.adminSite.brHomeSectionsLabel}</span>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brHomeSectionsHint}</p>
           </div>
           <div class="space-y-2">
             <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-white/[0.06] bg-obsidian p-3">
               <input type="checkbox" name="home_section" value="continue" checked={activeSections.includes('continue')} class="mt-0.5 accent-accent" />
               <span>
-                <span class="block text-sm font-medium text-zinc-200">Continue reading & library</span>
-                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">Help readers return to recent progress.</span>
+                <span class="block text-sm font-medium text-zinc-200">{t.adminSite.brSectionContinueLabel}</span>
+                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">{t.adminSite.brSectionContinueHint}</span>
               </span>
             </label>
             <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-white/[0.06] bg-obsidian p-3">
               <input type="checkbox" name="home_section" value="latest" checked={activeSections.includes('latest')} class="mt-0.5 accent-accent" />
               <span>
-                <span class="block text-sm font-medium text-zinc-200">Latest releases</span>
-                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">Show the most recently updated chapters.</span>
+                <span class="block text-sm font-medium text-zinc-200">{t.adminSite.brSectionLatestLabel}</span>
+                <span class="mt-0.5 block text-xs leading-relaxed text-zinc-500">{t.adminSite.brSectionLatestHint}</span>
               </span>
             </label>
           </div>
@@ -119,15 +130,15 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
     <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
       <div class="border-b border-white/[0.06] px-5 py-4">
-        <h2 class="text-sm font-semibold text-white">SEO & legal</h2>
-        <p class="mt-0.5 text-xs text-zinc-500">Set search metadata and the site's legal pages.</p>
+        <h2 class="text-sm font-semibold text-white">{t.adminSite.brSeoLegalTitle}</h2>
+        <p class="mt-0.5 text-xs text-zinc-500">{t.adminSite.brSeoLegalDesc}</p>
       </div>
 
       <div class="divide-y divide-white/[0.06] px-5">
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-seo" class="block text-sm font-medium text-zinc-200">SEO description</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Appears in search engine results when no more specific description is available.</p>
+            <label for="b-seo" class="block text-sm font-medium text-zinc-200">{t.adminSite.brSeoDescLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brSeoDescHint}</p>
           </div>
           <div>
             <input id="b-seo" type="text" value={b.seo_description}
@@ -137,14 +148,14 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-terms" class="block text-sm font-medium text-zinc-200">Terms of Service</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">The rules readers agree to when using the site.</p>
-            <p class="mt-1 text-xs text-zinc-600">Supports Markdown: # Headings, **bold**, lists, [links](https://...)</p>
+            <label for="b-terms" class="block text-sm font-medium text-zinc-200">{t.adminSite.brTermsLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brTermsHint}</p>
+            <p class="mt-1 text-xs text-zinc-600">{t.adminSite.brMarkdownHint}</p>
           </div>
           <div data-markdown-editor="terms">
             <div class="mb-2 flex gap-1 rounded-lg border border-white/[0.06] bg-obsidian p-1 w-fit">
-              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">Write</button>
-              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">Preview</button>
+              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">{t.adminSite.brWriteTab}</button>
+              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">{t.adminSite.brPreviewTab}</button>
             </div>
             <textarea id="b-terms" rows="8" data-md-input
               class="w-full rounded-lg border border-white/10 bg-obsidian p-3 font-mono text-xs leading-relaxed text-zinc-100 focus:border-accent focus:outline-none">{b.legal_terms}</textarea>
@@ -154,14 +165,14 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
         <div class="grid gap-2 py-5 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
           <div>
-            <label for="b-privacy" class="block text-sm font-medium text-zinc-200">Privacy Policy</label>
-            <p class="mt-1 text-xs leading-relaxed text-zinc-500">Explains what data the site collects and how it is used.</p>
-            <p class="mt-1 text-xs text-zinc-600">Supports Markdown: # Headings, **bold**, lists, [links](https://...)</p>
+            <label for="b-privacy" class="block text-sm font-medium text-zinc-200">{t.adminSite.brPrivacyLabel}</label>
+            <p class="mt-1 text-xs leading-relaxed text-zinc-500">{t.adminSite.brPrivacyHint}</p>
+            <p class="mt-1 text-xs text-zinc-600">{t.adminSite.brMarkdownHint}</p>
           </div>
           <div data-markdown-editor="privacy">
             <div class="mb-2 flex gap-1 rounded-lg border border-white/[0.06] bg-obsidian p-1 w-fit">
-              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">Write</button>
-              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">Preview</button>
+              <button type="button" data-tab="write" class="md-tab rounded-md px-3 py-1 text-xs font-medium transition-colors bg-surface-elevated text-white">{t.adminSite.brWriteTab}</button>
+              <button type="button" data-tab="preview" class="md-tab rounded-md px-3 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-300">{t.adminSite.brPreviewTab}</button>
             </div>
             <textarea id="b-privacy" rows="8" data-md-input
               class="w-full rounded-lg border border-white/10 bg-obsidian p-3 font-mono text-xs leading-relaxed text-zinc-100 focus:border-accent focus:outline-none">{b.legal_privacy}</textarea>
@@ -172,10 +183,10 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
     </section>
 
     <div class="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-      <p class="text-xs leading-relaxed text-zinc-500">Review your changes, then save to apply them across the site.</p>
+      <p class="text-xs leading-relaxed text-zinc-500">{t.adminSite.brSaveNote}</p>
       <button type="submit"
         class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 cursor-pointer">
-        Save branding
+        {t.adminSite.brSaveButton}
       </button>
     </div>
   </form>
@@ -318,11 +329,18 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
 
   document.getElementById('branding-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const strings = {
+      saving: form.dataset.saving ?? '',
+      saved: form.dataset.saved ?? '',
+      failed: form.dataset.failed ?? '',
+      unreachable: form.dataset.unreachable ?? '',
+    };
     const button = document.querySelector<HTMLButtonElement>('#branding-form button[type="submit"]');
     const originalLabel = button?.textContent ?? '';
     if (button) {
       button.disabled = true;
-      button.textContent = 'Saving…';
+      button.textContent = strings.saving;
     }
     const sections = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="home_section"]:checked')).map((el) => el.value);
     const payload = {
@@ -344,11 +362,11 @@ const activeSections = b.home_sections.length === 0 ? ['continue', 'latest'] : b
       });
       const data = await res.json().catch(() => ({}));
       (window as any).showToast?.(
-        res.ok ? 'Branding saved' : data.error || 'Failed to save branding',
+        res.ok ? strings.saved : data.error || strings.failed,
         res.ok ? 'success' : 'error',
       );
     } catch {
-      (window as any).showToast?.('Could not reach the server', 'error');
+      (window as any).showToast?.(strings.unreachable, 'error');
     } finally {
       if (button) {
         button.disabled = false;
