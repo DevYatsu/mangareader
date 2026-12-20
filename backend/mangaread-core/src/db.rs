@@ -741,7 +741,9 @@ pub fn search_series_cards_paged(
     // follows the same path.
     let use_fts = q.chars().count() >= 3
         && fts_query(q).is_some_and(|fts| {
-            let sql = "SELECT 1 FROM series_search WHERE series_search MATCH ?1 LIMIT 1";
+            let sql = "SELECT 1 FROM series_search
+                 JOIN series s ON s.id = CAST(series_id AS INTEGER)
+                 WHERE series_search MATCH ?1 AND s.hidden_at IS NULL LIMIT 1";
             conn.prepare(sql)
                 .and_then(|mut stmt| {
                     stmt.query_row(rusqlite::params![fts], |_| Ok(()))
