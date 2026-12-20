@@ -120,7 +120,7 @@ const payload = data
                 aria-label={t.reader.backToSeries}
                 class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
               >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M19 12H5m7-7-7 7 7 7" />
                 </svg>
               </a>
@@ -140,7 +140,7 @@ const payload = data
 
             <div class="flex shrink-0 items-center gap-1.5">
               <span
-                id="reader-topbar-counter"
+                id="reader-topbar-counter" dir="ltr"
                 class="hidden sm:inline-flex rounded-lg bg-white/[0.06] px-2.5 py-1 font-display text-xs font-semibold text-zinc-200 tabular-nums"
               >
                 1 / {data.total_pages}
@@ -153,7 +153,7 @@ const payload = data
                   title={t.ui.previousChapter}
                   class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
                 >
-                  <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M15 18l-6-6 6-6" />
                   </svg>
                 </a>
@@ -165,7 +165,7 @@ const payload = data
                   title={t.ui.nextChapter}
                   class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
                 >
-                  <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M9 6l6 6-6 6" />
                   </svg>
                 </a>
@@ -225,6 +225,7 @@ const payload = data
           <button
             id="hud-page-btn"
             type="button"
+            dir="ltr"
             aria-label={t.ui.toggleControls}
             class="inline-flex min-h-10 items-center px-3 font-display tabular-nums text-zinc-100 hover:text-accent cursor-pointer"
           >
@@ -271,35 +272,36 @@ const payload = data
             </a>
           </main>
         ) : (
-          <main id="reader-canvas" class="mx-auto w-full pt-14">
+          <main id="reader-canvas" class="relative mx-auto w-full pt-14">
+            <!-- Tap Zones for Single / Double Paged Modes: pointer conveniences only,
+                 hidden from assistive tech; keyboard users have the HUD and arrow keys.
+                 They span the full canvas so taps in the side margins turn pages too. -->
+            <div id="reader-zones" class="absolute inset-0 z-20 hidden" aria-hidden="true">
+              <button
+                type="button"
+                data-zone="left"
+                tabindex="-1"
+                class="absolute inset-y-0 left-0 w-[32%] bg-transparent cursor-pointer"
+              />
+              <button
+                type="button"
+                data-zone="center"
+                tabindex="-1"
+                class="absolute inset-y-0 left-[32%] w-[36%] bg-transparent cursor-pointer"
+              />
+              <button
+                type="button"
+                data-zone="right"
+                tabindex="-1"
+                class="absolute inset-y-0 right-0 w-[32%] bg-transparent cursor-pointer"
+              />
+            </div>
             <div
               id="reader-pages"
               dir="ltr"
               class="relative mx-auto flex w-full flex-col items-center"
               style="max-width: var(--reader-max-w, 820px);"
             >
-              <!-- Tap Zones for Single / Double Paged Modes: pointer conveniences only,
-                   hidden from assistive tech; keyboard users have the HUD and arrow keys. -->
-              <div id="reader-zones" class="absolute inset-0 z-20 hidden" aria-hidden="true">
-                <button
-                  type="button"
-                  data-zone="left"
-                  tabindex="-1"
-                  class="absolute inset-y-0 left-0 w-[32%] bg-transparent cursor-pointer"
-                />
-                <button
-                  type="button"
-                  data-zone="center"
-                  tabindex="-1"
-                  class="absolute inset-y-0 left-[32%] w-[36%] bg-transparent cursor-pointer"
-                />
-                <button
-                  type="button"
-                  data-zone="right"
-                  tabindex="-1"
-                  class="absolute inset-y-0 right-0 w-[32%] bg-transparent cursor-pointer"
-                />
-              </div>
               {data.pages.map((page, idx) => (
                 <figure
                   class="reader-page-item relative w-full select-none"
@@ -360,7 +362,7 @@ const payload = data
                     href={`/read/${data.manga_id}/${data.prev_chapter.id}`}
                     class="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-white/10"
                   >
-                    &larr; {t.home.chPrefix} {formatChapter(data.prev_chapter.number)}
+                    <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&larr;</span> {t.home.chPrefix} {formatChapter(data.prev_chapter.number)}
                   </a>
                 ) : (
                   <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
@@ -380,7 +382,7 @@ const payload = data
                     href={`/read/${data.manga_id}/${data.next_chapter.id}`}
                     class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover"
                   >
-                    {t.home.nextPrefix}: {t.home.chPrefix} {formatChapter(data.next_chapter.number)} &rarr;
+                    {t.home.nextPrefix}: {t.home.chPrefix} {formatChapter(data.next_chapter.number)} <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
                   </a>
                 ) : (
                   <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
@@ -776,7 +778,7 @@ const payload = data
         const widthLabel = document.getElementById('width-value-label');
         const pages = Array.from(document.querySelectorAll<HTMLElement>('.reader-page-item'));
 
-        // Sync polling if chapter is still scraping; stops silently after 25 tries.
+        // Sync polling if chapter is still scraping; offers a manual retry after 25 tries.
         if (cfg.syncing) {
           let tries = 0;
           const iv = window.setInterval(async () => {
@@ -1004,11 +1006,15 @@ const payload = data
           progressBar.style.width = `${pct}%`;
         }
 
+        let lastShownPage = 0;
         function updateCounters(page: number, persist = true) {
           let nextPage = clampPage(page);
           if (effectiveLayout() === 'double') nextPage = spreadStart(nextPage);
-          const changed = nextPage !== currentPage;
+          // Switching single -> double can reveal the last page without moving currentPage.
+          const shown = visibleProgressPage(nextPage);
+          const changed = nextPage !== currentPage || shown > lastShownPage;
           currentPage = nextPage;
+          lastShownPage = shown;
           renderCounter();
           if (!changed) return;
           if (persist) {
@@ -1167,15 +1173,12 @@ const payload = data
 
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-        // Strip layout: jump to the previous/next page (direction setting does not apply).
+        // Strip layout: move by most of a screen. Webtoon pages can be many screens tall,
+        // so jumping page to page would skip unread panels.
         function stepStrip(delta: number) {
-          const target = clampPage(currentPage + delta);
-          if (target === currentPage) return;
-          const fig = pages[target - 1];
-          if (!fig) return;
-          const top = fig.getBoundingClientRect().top + window.scrollY - TOPBAR_OFFSET;
-          window.scrollTo({
-            top: Math.max(0, Math.round(top)),
+          clearAnchor();
+          window.scrollBy({
+            top: delta * (window.innerHeight - TOPBAR_OFFSET) * 0.85,
             behavior: reduceMotion.matches ? 'auto' : 'smooth',
           });
         }
