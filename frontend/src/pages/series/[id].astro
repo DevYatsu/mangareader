@@ -138,13 +138,14 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
                  children to flex items of the row above so cover+title share a
                  line and the action row wraps directly below them. -->
             <div class="contents min-w-0 md:block md:flex-1 md:space-y-6">
+              <div class="order-2 min-w-0 flex-1 space-y-3 md:space-y-6">
               <!-- Title -->
-              <h1 class="order-2 min-w-0 flex-1 break-words font-display text-2xl font-bold leading-[1.08] tracking-tight text-white sm:text-3xl md:text-4xl lg:text-5xl">
+              <h1 class="break-words font-display text-2xl font-bold leading-[1.08] tracking-tight text-white sm:text-3xl md:text-4xl lg:text-5xl">
                 {series.title}
               </h1>
 
               <!-- Key Facts Row: author, chapter count -->
-              <div class="order-4 flex w-full flex-wrap items-center gap-x-4 gap-y-3">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {showAuthor && (
                   <div class="flex items-center gap-2">
                     <svg class="h-4 w-4 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -163,6 +164,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
                     {series.chapter_count} {series.chapter_count === 1 ? t.series.chapterSingular : t.series.chapterPlural}
                   </span>
                 </div>
+              </div>
               </div>
 
               <!-- Reading Progress Bar: hidden while no chapters are read -->
@@ -365,6 +367,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
           )}
         </div>
 
+        <noscript><style is:inline>.chapter-row { display: block !important; }</style></noscript>
         <!-- Chapter Range Pills (only when > 50 chapters): one scrollable row -->
         {chapterRanges.length > 0 && (
           <div class="no-scrollbar mb-4 flex items-center gap-2 overflow-x-auto" role="group" aria-label="Chapter ranges">
@@ -424,7 +427,10 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
           >
             {series.chapters.map((ch, i) => (
               <li
-                class="chapter-row group relative overflow-hidden rounded-xl border border-white/[0.07] bg-surface transition-colors hover:border-white/20 hover:bg-surface-elevated"
+                class:list={[
+                  'chapter-row group relative overflow-hidden rounded-xl border border-white/[0.07] bg-surface transition-colors hover:border-white/20 hover:bg-surface-elevated',
+                  chapterRanges.length > 0 && i >= CHAPTER_RANGE_SIZE && 'hidden',
+                ]}
                 data-chapter-id={ch.chapter_id}
                 data-chapter-num={formatChapter(ch.number)}
                 data-range-index={Math.floor(i / CHAPTER_RANGE_SIZE)}
@@ -579,12 +585,28 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
     progressTrack?.setAttribute('aria-valuetext', `${read} / ${total}`);
   };
 
+  // The chapter in progress, or the one after it when the last-read chapter is finished.
+  const nextUp = (): { href: string; num: string } | null => {
+    if (!list || !latestRead) return latestStarted;
+    if (latestRead.li.getAttribute('data-status') !== 'finished') return latestStarted;
+    const current = Number(latestRead.li.getAttribute('data-chapter-num'));
+    let best: { href: string; num: string } | null = null;
+    list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]').forEach((li) => {
+      const num = li.getAttribute('data-chapter-num') || '';
+      const anchor = li.querySelector<HTMLAnchorElement>('a');
+      if (!anchor || Number(num) <= current || (best && Number(num) >= Number(best.num))) return;
+      best = { href: anchor.href, num };
+    });
+    return best ?? latestStarted;
+  };
+
   const updateContinueButton = () => {
     const startBtn = document.getElementById('start-reading-btn') as HTMLAnchorElement | null;
-    if (startBtn && latestStarted) {
-      startBtn.href = latestStarted.href;
+    const target = nextUp();
+    if (startBtn && target) {
+      startBtn.href = target.href;
       const span = startBtn.querySelector('span');
-      if (span) span.textContent = `${list?.getAttribute('data-continue-prefix') || ''} ${latestStarted.num}`;
+      if (span) span.textContent = `${list?.getAttribute('data-continue-prefix') || ''} ${target.num}`;
     }
   };
 
@@ -772,28 +794,10 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
   sortBtn?.addEventListener('click', () => {
     chapterOrder = chapterOrder === 'desc' ? 'asc' : 'desc';
     if (list) {
-      // Sort within each positional range so no chapter leaves its original range.
-      const items = Array.from(list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]'));
-      const groupOrder: string[] = [];
-      const groups = new Map<string, HTMLLIElement[]>();
-      items.forEach((item) => {
-        const ri = item.getAttribute('data-range-index') || '0';
-        if (!groups.has(ri)) {
-          groups.set(ri, []);
-          groupOrder.push(ri);
-        }
-        groups.get(ri)!.push(item);
-      });
-      const sorted: HTMLLIElement[] = [];
-      groupOrder.forEach((ri) => {
-        const group = groups.get(ri)!;
-        group.sort((a, b) => {
-          const aNumber = Number(a.getAttribute('data-chapter-num')) || 0;
-          const bNumber = Number(b.getAttribute('data-chapter-num')) || 0;
-          return chapterOrder === 'desc' ? bNumber - aNumber : aNumber - bNumber;
-        });
-        sorted.push(...group);
-      });
+      const byNumber = (li: HTMLLIElement) => Number(li.getAttribute('data-chapter-num')) || 0;
+      const sorted = Array.from(list.querySelectorAll<HTMLLIElement>('li[data-chapter-id]')).sort((a, b) =>
+        chapterOrder === 'desc' ? byNumber(b) - byNumber(a) : byNumber(a) - byNumber(b)
+      );
       sorted.forEach((item) => list.appendChild(item));
     }
     updateSortControl();
@@ -1015,7 +1019,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
         : `/api/comments?series=${sid}`;
       const res = await fetch(url);
       if (!res.ok) {
-        if (commentsStatus) commentsStatus.textContent = '';
+        if (commentsStatus) commentsStatus.textContent = ui.genericError;
         return;
       }
       const payload = await res.json();
@@ -1050,7 +1054,7 @@ const signInNext = encodeURIComponent(Astro.url.pathname);
       }
       commentsLoaded = true;
     } catch {
-      if (commentsStatus) commentsStatus.textContent = '';
+      if (commentsStatus) commentsStatus.textContent = ui.genericError;
     }
   }
 
