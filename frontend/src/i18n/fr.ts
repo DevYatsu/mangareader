@@ -488,7 +488,7 @@ export const fr: Messages = {
     quickPresetsLabel: 'Préréglages rapides',
     customLimitLabel: 'Limite personnalisée',
     saveCapBtn: 'Enregistrer la limite',
-    cacheCapHint: 'Choisissez entre 64 et 1 048 576 MiB. Les préréglages utilisent 1 Gio = 1 024 MiB.',
+    cacheCapHint: 'Choisissez entre 64 et 1 048 576 MiB. Les préréglages utilisent 1 GiB = 1 024 MiB.',
     toastSourcePaused: 'Source mise en pause',
     toastSourceResumed: 'Source reprise',
     errorUpdateSource: 'Échec de la mise à jour de la source',
