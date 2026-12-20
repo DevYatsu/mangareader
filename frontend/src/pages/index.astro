@@ -1,8 +1,15 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import MangaEmptyArt from '../components/MangaEmptyArt.astro';
+import MangaCard from '../components/MangaCard.astro';
 import SectionHeading from '../components/SectionHeading.astro';
-import { apiFetch, fetchMeta, type HomeResponse, type RecentChapterDto } from '../lib/api';
+import {
+  apiFetch,
+  fetchMeta,
+  type ContinueDto,
+  type HomeResponse,
+  type RecentChapterDto,
+} from '../lib/api';
 import { chapterCountLabel, formatAbsoluteDate, formatChapter, relativeTime } from '../lib/time';
 import { resolveLocale, getMessages } from '../i18n';
 
@@ -24,56 +31,96 @@ const home: HomeResponse = homeRes.data ?? {
 const showSection = (key: string) =>
   meta.home_sections.length === 0 || meta.home_sections.includes(key);
 
-const spotlight = home.featured[0] ?? null;
-const featuredCarousel = home.featured;
-const carouselCopies = featuredCarousel.length > 0 ? 2 * Math.ceil(5 / featuredCarousel.length) + 1 : 0;
-const carouselSlides = Array.from({ length: carouselCopies }, () => featuredCarousel).flat();
-const carouselBase = featuredCarousel.length * Math.floor(carouselCopies / 2);
+// Signed-in readers resume from their first continuing item: the hero becomes
+// that resume card and the continue section below shows the remaining items.
+const resumeHero: ContinueDto | null =
+  meta.user && showSection('continue') && home.continuing.length > 0
+    ? home.continuing[0]
+    : null;
+const spotlight = resumeHero ? null : (home.featured[0] ?? null);
+const continueItems = resumeHero ? home.continuing.slice(1) : home.continuing;
 
-// Group consecutive recent chapters by series for the Latest Releases feed
-interface SeriesReleaseGroup {
-  manga_id: number;
+const heroTitle = resumeHero
+  ? resumeHero.series_title
+  : spotlight
+    ? spotlight.title
+    : meta.site_title;
+const heroCover = resumeHero ? resumeHero.cover_url : (spotlight?.cover_url ?? null);
+const heroSeriesHref = resumeHero
+  ? `/series/${resumeHero.series_id}`
+  : spotlight
+    ? `/series/${spotlight.id}`
+    : '';
+const resumeHref = resumeHero
+  ? `/read/${resumeHero.manga_id}/${resumeHero.chapter_id}${
+      !resumeHero.is_next && resumeHero.page > 1 ? `#p=${resumeHero.page}` : ''
+    }`
+  : '';
+
+const continueHref = (item: ContinueDto) =>
+  `/read/${item.manga_id}/${item.chapter_id}${
+    !item.is_next && item.page > 1 ? `#p=${item.page}` : ''
+  }`;
+
+const primaryBtn =
+  'inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian active:scale-[0.98]';
+const secondaryBtn =
+  'inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-5 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.09] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian';
+
+interface SeriesChapterGroup {
+  series_id: number;
   series_title: string;
   cover_url: string | null;
   chapters: RecentChapterDto[];
 }
+
+// Group every chapter by series_id, keeping the order of first appearance.
+function groupBySeries(chapters: RecentChapterDto[]): SeriesChapterGroup[] {
+  const groups: SeriesChapterGroup[] = [];
+  const bySeries = new Map<number, SeriesChapterGroup>();
+  for (const ch of chapters) {
+    let group = bySeries.get(ch.series_id);
+    if (!group) {
+      group = {
+        series_id: ch.series_id,
+        series_title: ch.series_title,
+        cover_url: ch.cover_url,
+        chapters: [],
+      };
+      bySeries.set(ch.series_id, group);
+      groups.push(group);
+    }
+    group.chapters.push(ch);
+  }
+  return groups;
+}
+
+const MAX_GROUP_CHAPTERS = 3;
+const libraryGroups = groupBySeries(home.library_new);
+const releaseGroups = groupBySeries(home.recent);
+const featured = home.featured;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const isRecent = (dt: string) => {
   const ts = Date.parse(dt.includes('T') ? dt : dt.replace(' ', 'T') + 'Z');
   return !Number.isNaN(ts) && Date.now() - ts < DAY_MS;
 };
-
-const releaseGroups: SeriesReleaseGroup[] = [];
-for (const ch of home.recent) {
-  const last = releaseGroups[releaseGroups.length - 1];
-  if (last && last.manga_id === ch.manga_id) {
-    last.chapters.push(ch);
-  } else {
-    releaseGroups.push({
-      manga_id: ch.manga_id,
-      series_title: ch.series_title,
-      cover_url: ch.cover_url,
-      chapters: [ch],
-    });
-  }
-}
 ---
 
 <BaseLayout
   title={t.home.title}
   meta={meta}
   activeNav="home"
-  ogImage={spotlight?.cover_url}
-  preloadImage={home.featured[0]?.cover_url ?? home.recent[0]?.cover_url ?? null}
+  ogImage={heroCover}
+  preloadImage={heroCover}
   fullBleed={true}
 >
-  <!-- Hero Spotlight -->
+  <!-- Hero: resume card for signed-in readers, featured spotlight otherwise -->
   <section class="relative overflow-hidden border-b border-white/[0.06]">
-    {spotlight?.cover_url && (
+    {heroCover && (
       <div class="pointer-events-none absolute inset-0 overflow-hidden">
         <img
-          src={spotlight.cover_url}
+          src={heroCover}
           alt=""
           loading="eager"
           decoding="async"
@@ -84,198 +131,109 @@ for (const ch of home.recent) {
       </div>
     )}
     <div class="manga-screentone-subtle pointer-events-none absolute inset-0 opacity-50" aria-hidden="true" />
-    {!spotlight?.cover_url && (
+    {!heroCover && (
       <div
         class="pointer-events-none absolute inset-0"
         style="background: radial-gradient(ellipse at top right, var(--brand-accent-soft), transparent 55%);"
       />
     )}
 
-    <div class="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
-      <div class="grid items-center gap-10 lg:grid-cols-12">
-        <div class="lg:col-span-7 space-y-5">
-          <h1 class="font-display text-4xl font-bold tracking-tight text-white sm:text-5xl lg:text-6xl leading-[1.06]">
-            {spotlight ? spotlight.title : meta.site_title}
+    <div class="relative mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8 lg:py-20">
+      <div class="flex items-center gap-4 lg:grid lg:grid-cols-12 lg:gap-10">
+        {heroSeriesHref && (
+          <a
+            href={heroSeriesHref}
+            class="koma-frame koma-sheen group relative block aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl bg-surface ring-1 ring-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian lg:order-2 lg:col-span-5 lg:col-start-8 lg:w-64 lg:justify-self-end"
+          >
+            {heroCover ? (
+              <img
+                src={heroCover}
+                alt={heroTitle}
+                width="256"
+                height="384"
+                loading="eager"
+                fetchpriority="high"
+                class="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+              />
+            ) : (
+              <div class="flex h-full w-full items-center justify-center bg-surface font-display text-4xl font-bold text-zinc-700 lg:text-6xl">
+                {heroTitle.charAt(0).toUpperCase()}
+              </div>
+            )}
+            {spotlight && (
+              <>
+                <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-1/2" aria-hidden="true" />
+                <div class="absolute inset-x-0 bottom-0 p-4">
+                  <span class="frosted-pill inline-flex rounded-md px-2 py-0.5 font-display text-xs font-semibold text-zinc-100 tabular-nums">
+                    {chapterCountLabel(spotlight.chapter_count, locale)}
+                  </span>
+                </div>
+              </>
+            )}
+          </a>
+        )}
+        <div class="min-w-0 flex-1 lg:order-1 lg:col-span-7">
+          <h1 class="font-display text-2xl font-bold leading-[1.06] tracking-tight text-white line-clamp-3 sm:text-4xl sm:line-clamp-none lg:text-6xl">
+            {heroTitle}
           </h1>
 
-          {meta.tagline && (
-            <p class="max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
+          {!resumeHero && meta.tagline && (
+            <p class="mt-3 max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
               {meta.tagline}
             </p>
           )}
 
-          <div class="flex flex-wrap items-center gap-3 pt-1">
-            {spotlight ? (
-              <a
-                href={`/series/${spotlight.id}`}
-                class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover active:scale-[0.98]"
-              >
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M8 5.14v14l11-7-11-7z" />
-                </svg>
-                {t.home.readNow}
-              </a>
+          <div class="mt-4 flex flex-wrap items-center gap-3 lg:mt-5">
+            {resumeHero ? (
+              <>
+                <a href={resumeHref} class={primaryBtn}>
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5.14v14l11-7-11-7z" />
+                  </svg>
+                  {t.series.continueCh} {formatChapter(resumeHero.chapter_number)}
+                </a>
+                <a href={heroSeriesHref} class={secondaryBtn}>
+                  {t.series.chaptersHeading}
+                </a>
+              </>
+            ) : spotlight ? (
+              <>
+                <a href={`/series/${spotlight.id}`} class={primaryBtn}>
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5.14v14l11-7-11-7z" />
+                  </svg>
+                  {t.home.readNow}
+                </a>
+                <a href="/series" class={secondaryBtn}>
+                  {t.home.browseAll}
+                </a>
+              </>
             ) : (
-              <a
-                href="/series"
-                class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover active:scale-[0.98]"
-              >
-                {t.home.exploreCatalog}
-              </a>
+              <>
+                <a href="/series" class={primaryBtn}>
+                  {t.home.exploreCatalog}
+                </a>
+                <a href="/series" class={secondaryBtn}>
+                  {t.home.browseAll}
+                </a>
+              </>
             )}
-            <a
-              href="/series"
-              class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-5 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.09]"
-            >
-              {t.home.browseAll}
-            </a>
           </div>
         </div>
-
-        <!-- Spotlight Poster Stack -->
-        {spotlight && (
-          <div class="hidden lg:flex lg:col-span-5 justify-end">
-            <a
-              href={`/series/${spotlight.id}`}
-              class="koma-frame koma-sheen group relative block w-64 aspect-[2/3] overflow-hidden rounded-2xl bg-surface"
-            >
-              {spotlight.cover_url ? (
-                <img
-                  src={spotlight.cover_url}
-                  alt={spotlight.title}
-                  width="256"
-                  height="384"
-                  loading="eager"
-                  fetchpriority="high"
-                  class="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                />
-              ) : (
-                <div class="flex h-full w-full items-center justify-center bg-surface font-display text-6xl font-bold text-zinc-700">
-                  {spotlight.title.charAt(0).toUpperCase()}
-                </div>
-              )}
-              <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-1/2" aria-hidden="true" />
-              <div class="absolute inset-x-0 bottom-0 p-4">
-                <span class="frosted-pill inline-flex rounded-md px-2 py-0.5 font-display text-xs font-semibold text-zinc-100 tabular-nums">
-                  {chapterCountLabel(spotlight.chapter_count)}
-                </span>
-              </div>
-            </a>
-          </div>
-        )}
       </div>
     </div>
   </section>
 
-  <!-- Featured Series Infinite Carousel -->
-  {featuredCarousel.length > 0 && (
-    <section
-      class="relative border-b border-white/[0.06]"
-      aria-label={t.home.recentlyActive}
-      data-featured-carousel
-      data-carousel-count={featuredCarousel.length}
-      data-carousel-base={carouselBase}
-    >
-      <!-- Ambient glow backdrop -->
-      <div class="ambient-glow pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div class="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
-        <SectionHeading title={t.home.recentlyActive} href="/series" linkLabel={t.home.browseAllShort} />
-        <div class="relative mt-5" data-carousel-root>
-          <button
-            type="button"
-            class="absolute left-2 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-obsidian/80 text-zinc-100 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-accent-border hover:bg-accent hover:text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent md:inline-flex"
-            aria-label="Previous"
-            data-carousel-prev
-          >
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="m15 18-6-6 6-6" />
-            </svg>
-          </button>
-
-          <div
-            class="overflow-hidden"
-            style="mask-image: linear-gradient(to right, transparent, black 5%, black 95%, transparent); -webkit-mask-image: linear-gradient(to right, transparent, black 5%, black 95%, transparent); touch-action: pan-y;"
-            data-carousel-viewport
-            tabindex="0"
-          >
-            <div class="flex gap-4 will-change-transform" data-carousel-track>
-              {carouselSlides.map((s, index) => {
-                const clone = index < carouselBase || index >= carouselBase + featuredCarousel.length;
-                const visibleIdx = index - carouselBase;
-                const eager = !clone && visibleIdx < 2;
-                return (
-                  <div
-                    class="min-w-0 shrink-0 basis-[calc((100%_-_1rem)/2)] sm:basis-[calc((100%_-_2rem)/3)] md:basis-[calc((100%_-_3rem)/4)] lg:basis-[calc((100%_-_4rem)/5)]"
-                    data-carousel-slide
-                    aria-hidden={clone ? 'true' : undefined}
-                  >
-                    <a
-                      href={`/series/${s.id}`}
-                      class="group block focus:outline-none"
-                      aria-label={s.title}
-                    >
-                      <div class="hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] group-hover:ring-accent-border group-focus-visible:ring-2 group-focus-visible:ring-accent">
-                        {s.cover_url ? (
-                          <img
-                            src={s.cover_url}
-                            alt={s.title}
-                            width="240"
-                            height="360"
-                            sizes="(max-width: 640px) 160px, 220px"
-                            loading={eager ? 'eager' : 'lazy'}
-                            fetchpriority={!clone && visibleIdx === 0 ? 'high' : undefined}
-                            decoding="async"
-                            class="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-[1.06]"
-                          />
-                        ) : (
-                          <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-surface-elevated via-surface to-obsidian">
-                            <span class="font-display text-5xl font-bold text-zinc-700 select-none">
-                              {s.title.charAt(0).toUpperCase()}
-                            </span>
-                          </div>
-                        )}
-                        <span class="frosted-pill absolute top-2.5 left-2.5 z-10 inline-flex items-center rounded-md px-2 py-0.5 font-display text-[11px] font-semibold tracking-tight text-zinc-100 tabular-nums">
-                          {chapterCountLabel(s.chapter_count)}
-                        </span>
-                        <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 z-10 h-2/3" aria-hidden="true" />
-                        <div class="absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pt-8">
-                          <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold leading-snug text-white drop-shadow-md transition-colors group-hover:text-accent">
-                            {s.title}
-                          </h3>
-                        </div>
-                      </div>
-                    </a>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="absolute right-2 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-obsidian/80 text-zinc-100 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-accent-border hover:bg-accent hover:text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent md:inline-flex"
-            aria-label={t.series.nextPage}
-            data-carousel-next
-          >
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="m9 18 6-6-6-6" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </section>
-  )}
-
   <!-- Main Content Container -->
   <div class="mx-auto max-w-7xl space-y-14 px-4 py-10 sm:px-6 lg:px-8">
-    <!-- Continue Reading (Member SSR or Visitor localStorage) -->
+    <!-- Continue Reading (member SSR or visitor localStorage) -->
     {showSection('continue') && (
       meta.user ? (
-        home.continuing.length > 0 && (
+        continueItems.length > 0 && (
           <section class="space-y-5">
             <SectionHeading title={t.home.continueReading} href="/library" linkLabel={t.home.viewLibrary} />
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {home.continuing.map((item) => {
+              {continueItems.map((item) => {
                 const chapterLabel = item.is_next
                   ? `${t.home.nextPrefix} · ${t.home.chPrefix} ${formatChapter(item.chapter_number)}`
                   : item.page > 1
@@ -283,8 +241,8 @@ for (const ch of home.recent) {
                     : `${t.home.chPrefix} ${formatChapter(item.chapter_number)}`;
                 return (
                   <a
-                    href={`/read/${item.manga_id}/${item.chapter_id}`}
-                    class="hover-lift group flex items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated"
+                    href={continueHref(item)}
+                    class="hover-lift group flex items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian"
                   >
                     <div class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10">
                       {item.cover_url ? (
@@ -308,16 +266,11 @@ for (const ch of home.recent) {
                       <h3 class="truncate font-display text-sm font-semibold text-zinc-100 transition group-hover:text-accent">
                         {item.series_title}
                       </h3>
-                      <div class="flex items-center gap-2">
-                        <span class="inline-flex rounded-md bg-accent-soft px-2 py-0.5 font-display text-[11px] font-semibold text-accent-text tabular-nums">
-                          {chapterLabel}
-                        </span>
-                      </div>
-                      <span class="inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg transition group-hover:bg-accent-hover">
+                      <span class="inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-0.5 font-display text-[11px] font-semibold text-accent-text tabular-nums">
                         <svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                           <path d="M8 5.14v14l11-7-11-7z" />
                         </svg>
-                        {t.home.chPrefix} {formatChapter(item.chapter_number)}
+                        {chapterLabel}
                       </span>
                     </div>
                   </a>
@@ -344,63 +297,137 @@ for (const ch of home.recent) {
       )
     )}
 
-    <!-- New in Your Library -->
+    <!-- New in Your Library: one card per series, chapters as links -->
     {showSection('continue') && meta.user && home.library_new.length > 0 && (
       <section class="space-y-5">
         <SectionHeading title={t.home.newInLibrary} href="/library" linkLabel={t.home.openShelves} />
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {home.library_new.map((ch) => (
-            <a
-              href={`/read/${ch.manga_id}/${ch.chapter_id}`}
-              class="hover-lift group flex items-center gap-4 rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated"
-            >
-              <div class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10">
-                {ch.cover_url ? (
-                  <img
-                    src={ch.cover_url}
-                    alt=""
-                    width="80"
-                    height="120"
-                    sizes="80px"
-                    loading="lazy"
-                    decoding="async"
-                    class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                  />
-                ) : (
-                  <div class="flex h-full w-full items-center justify-center font-display text-lg font-bold text-zinc-700">
-                    {ch.series_title.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
-              <div class="min-w-0 flex-1 space-y-1">
-                <h3 class="truncate font-display text-sm font-semibold text-zinc-100 transition group-hover:text-accent">
-                  {ch.series_title}
-                </h3>
-                <div class="flex items-center gap-2 text-xs">
-                  <span class="inline-flex rounded-md bg-accent-soft px-2 py-0.5 font-display font-semibold text-accent-text tabular-nums">
-                    {t.home.chPrefix} {formatChapter(ch.chapter_number)}
-                  </span>
-                  {ch.chapter_title && (
-                    <span class="truncate text-zinc-400">{ch.chapter_title}</span>
-                  )}
-                </div>
-              </div>
-              <div class="shrink-0 text-right">
-                <time
-                  datetime={ch.created_at}
-                  title={formatAbsoluteDate(ch.created_at)}
-                  class="text-xs text-zinc-400 tabular-nums"
+          {libraryGroups.map((group) => (
+            <div class="hover-lift rounded-2xl border border-white/[0.07] bg-surface p-3 transition hover:border-accent-border hover:bg-surface-elevated sm:p-4">
+              <div class="flex items-center gap-4">
+                <a
+                  href={`/series/${group.series_id}`}
+                  class="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  aria-label={group.series_title}
                 >
-                  {relativeTime(ch.created_at)}
-                </time>
+                  {group.cover_url ? (
+                    <img
+                      src={group.cover_url}
+                      alt=""
+                      width="80"
+                      height="120"
+                      sizes="80px"
+                      loading="lazy"
+                      decoding="async"
+                      class="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div class="flex h-full w-full items-center justify-center font-display text-lg font-bold text-zinc-700">
+                      {group.series_title.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </a>
+                <a
+                  href={`/series/${group.series_id}`}
+                  class="min-w-0 truncate rounded font-display text-sm font-semibold text-zinc-100 transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {group.series_title}
+                </a>
               </div>
-            </a>
+              <ul class="mt-3 flex flex-wrap gap-2">
+                {group.chapters.slice(0, MAX_GROUP_CHAPTERS).map((ch) => (
+                  <li>
+                    <a
+                      href={`/read/${ch.manga_id}/${ch.chapter_id}`}
+                      class="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/[0.08] bg-obsidian/60 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-accent-border hover:bg-accent-soft hover:text-accent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[32px]"
+                    >
+                      <span class="font-display font-semibold tabular-nums">
+                        {t.home.chPrefix} {formatChapter(ch.chapter_number)}
+                      </span>
+                      {ch.chapter_title && (
+                        <span class="max-w-36 truncate text-zinc-400">{ch.chapter_title}</span>
+                      )}
+                      <time
+                        datetime={ch.created_at}
+                        title={formatAbsoluteDate(ch.created_at, locale)}
+                        class="text-[10px] text-zinc-400 tabular-nums"
+                      >
+                        {relativeTime(ch.created_at, locale)}
+                      </time>
+                    </a>
+                  </li>
+                ))}
+                {group.chapters.length > MAX_GROUP_CHAPTERS && (
+                  <li>
+                    <a
+                      href={`/series/${group.series_id}`}
+                      class="inline-flex min-h-[40px] items-center rounded-xl border border-white/[0.08] bg-obsidian/60 px-3 py-1.5 text-xs font-semibold text-accent-text transition hover:border-accent-border hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[32px]"
+                    >
+                      +{group.chapters.length - MAX_GROUP_CHAPTERS}
+                    </a>
+                  </li>
+                )}
+              </ul>
+            </div>
           ))}
         </div>
       </section>
     )}
 
-    <!-- Latest Updates Feed — Asura/Demonic style release cards -->
+    <!-- Featured Series: native horizontal scroller -->
+    {featured.length > 0 && (
+      <section class="relative" aria-label={t.home.recentlyActive} data-featured-scroller>
+        <div class="ambient-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div class="relative">
+          <SectionHeading title={t.home.recentlyActive} href="/series" linkLabel={t.home.browseAllShort} />
+          <div class="relative mt-5">
+            <div
+              role="region"
+              aria-label={t.home.recentlyActive}
+              tabindex="0"
+              data-scroller-viewport
+              class="no-scrollbar snap-x snap-mandatory overflow-x-auto rounded-xl py-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <ul class="flex gap-4">
+                {featured.map((s, index) => (
+                  <li class="w-[42%] shrink-0 snap-start sm:w-[30%] md:w-[22%] lg:w-[18%]">
+                    <MangaCard
+                      href={`/series/${s.id}`}
+                      title={s.title}
+                      coverUrl={s.cover_url}
+                      subtitle={chapterCountLabel(s.chapter_count, locale)}
+                      eager={index < 2 && !resumeHero}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              class="absolute start-2 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-obsidian/80 text-zinc-100 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-accent-border hover:bg-accent hover:text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 md:inline-flex"
+              aria-label={t.ui.previousItem}
+              data-scroller-prev
+            >
+              <svg class="h-5 w-5 rtl:-scale-x-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="absolute end-2 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-obsidian/80 text-zinc-100 shadow-lg shadow-black/40 backdrop-blur-md transition hover:border-accent-border hover:bg-accent hover:text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 md:inline-flex"
+              aria-label={t.ui.nextItem}
+              data-scroller-next
+            >
+              <svg class="h-5 w-5 rtl:-scale-x-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+    )}
+
+    <!-- Latest Releases -->
     {showSection('latest') && (
       <section class="space-y-5">
         <SectionHeading title={t.home.latestReleases} href="/series" linkLabel={t.home.allSeries} />
@@ -419,8 +446,8 @@ for (const ch of home.recent) {
               <div class="hover-lift flex gap-4 rounded-2xl border border-white/[0.07] bg-surface p-4 transition hover:border-accent-border hover:bg-surface-elevated">
                 <!-- Cover thumbnail -->
                 <a
-                  href={`/series/${group.manga_id}`}
-                  class="h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10 sm:h-28 sm:w-20"
+                  href={`/series/${group.series_id}`}
+                  class="h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-obsidian ring-1 ring-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-28 sm:w-20"
                   aria-label={group.series_title}
                 >
                   {group.cover_url ? (
@@ -444,35 +471,43 @@ for (const ch of home.recent) {
                 <!-- Series title + chapter pills -->
                 <div class="min-w-0 flex-1 space-y-2">
                   <a
-                    href={`/series/${group.manga_id}`}
-                    class="block truncate font-display text-sm font-bold text-zinc-100 transition hover:text-accent"
+                    href={`/series/${group.series_id}`}
+                    class="block truncate rounded font-display text-sm font-bold text-zinc-100 transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     {group.series_title}
                   </a>
                   <div class="flex flex-wrap gap-1.5">
-                    {group.chapters.map((ch) => {
+                    {group.chapters.slice(0, MAX_GROUP_CHAPTERS).map((ch) => {
                       const recent = isRecent(ch.created_at);
                       return (
                         <a
                           href={`/read/${ch.manga_id}/${ch.chapter_id}`}
-                          class="group/chip inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-accent-border hover:bg-accent-soft hover:text-accent-text"
+                          class="group/chip inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-accent-border hover:bg-accent-soft hover:text-accent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           {recent && (
-                            <span class="new-dot h-1.5 w-1.5 rounded-full bg-accent" aria-label="New" />
+                            <span class="new-dot h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
                           )}
                           <span class="font-display font-semibold tabular-nums">
                             {t.home.chPrefix} {formatChapter(ch.chapter_number)}
                           </span>
                           <time
                             datetime={ch.created_at}
-                            title={formatAbsoluteDate(ch.created_at)}
+                            title={formatAbsoluteDate(ch.created_at, locale)}
                             class="text-[10px] text-zinc-400 tabular-nums"
                           >
-                            {relativeTime(ch.created_at)}
+                            {relativeTime(ch.created_at, locale)}
                           </time>
                         </a>
                       );
                     })}
+                    {group.chapters.length > MAX_GROUP_CHAPTERS && (
+                      <a
+                        href={`/series/${group.series_id}`}
+                        class="inline-flex items-center rounded-full border border-white/[0.08] bg-obsidian/60 px-2.5 py-1 text-xs font-semibold text-accent-text transition hover:border-accent-border hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        +{group.chapters.length - MAX_GROUP_CHAPTERS}
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>
@@ -485,255 +520,117 @@ for (const ch of home.recent) {
 </BaseLayout>
 
 <script>
-  import { escapeHtml } from '../lib/dom';
+  import { cardHtml } from '../lib/card';
 
+  // Featured row: native horizontal scroller with prev/next paging buttons.
   {
-    const carousel = document.querySelector<HTMLElement>('[data-featured-carousel]');
-    if (carousel) {
-      const root = carousel.querySelector<HTMLElement>('[data-carousel-root]');
-      const viewport = carousel.querySelector<HTMLElement>('[data-carousel-viewport]');
-      const track = carousel.querySelector<HTMLElement>('[data-carousel-track]');
-      const previous = carousel.querySelector<HTMLButtonElement>('[data-carousel-prev]');
-      const next = carousel.querySelector<HTMLButtonElement>('[data-carousel-next]');
-      const count = Number(carousel.dataset.carouselCount || 0);
-      const base = Number(carousel.dataset.carouselBase || 0);
+    const scroller = document.querySelector<HTMLElement>('[data-featured-scroller]');
+    const viewport = scroller?.querySelector<HTMLElement>('[data-scroller-viewport]');
+    const previous = scroller?.querySelector<HTMLButtonElement>('[data-scroller-prev]');
+    const next = scroller?.querySelector<HTMLButtonElement>('[data-scroller-next]');
+    if (viewport && previous && next) {
+      const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const rtl = document.documentElement.dir === 'rtl';
 
-      if (root && viewport && track && count > 0) {
-        const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-        let reducedMotion = motionQuery.matches;
-        let index = base;
-        let step = 0;
-        let animating = false;
-        let hovered = false;
-        let focused = false;
-        let touching = false;
-        let autoTimer: number | undefined;
-        let touchStartX = 0;
-        let touchStartY = 0;
-        let suppressClick = false;
+      const updateButtons = () => {
+        const max = viewport.scrollWidth - viewport.clientWidth;
+        const pos = Math.abs(viewport.scrollLeft);
+        previous.disabled = pos <= 1;
+        next.disabled = pos >= max - 1;
+      };
 
-        carousel
-          .querySelectorAll<HTMLElement>('[data-carousel-slide][aria-hidden="true"] a')
-          .forEach((link) => {
-            link.tabIndex = -1;
-          });
-
-        const clearAuto = () => {
-          if (autoTimer !== undefined) {
-            window.clearTimeout(autoTimer);
-            autoTimer = undefined;
-          }
-        };
-
-        const setPosition = (nextIndex: number, animate: boolean) => {
-          index = nextIndex;
-          const shouldAnimate = animate && !reducedMotion && step > 0;
-          track.style.transition = shouldAnimate
-            ? 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1)'
-            : 'none';
-          track.style.transform = `translate3d(${-index * step}px, 0, 0)`;
-        };
-
-        const normalize = () => {
-          if (index >= base + count) {
-            setPosition(index - count, false);
-          } else if (index < base) {
-            setPosition(index + count, false);
-          }
-        };
-
-        const updateMetrics = () => {
-          const slide = track.querySelector<HTMLElement>('[data-carousel-slide]');
-          if (!slide) return;
-          const gap = Number.parseFloat(window.getComputedStyle(track).columnGap) || 0;
-          step = slide.getBoundingClientRect().width + gap;
-          animating = false;
-          normalize();
-          setPosition(index, false);
-        };
-
-        const move = (direction: number) => {
-          if (animating || step <= 0) return;
-          animating = true;
-          setPosition(index + direction, true);
-          if (reducedMotion) {
-            animating = false;
-            normalize();
-          }
-        };
-
-        const scheduleAuto = () => {
-          clearAuto();
-          if (reducedMotion || hovered || focused || touching || count < 2) return;
-          autoTimer = window.setTimeout(() => {
-            autoTimer = undefined;
-            if (reducedMotion || hovered || focused || touching) return;
-            move(1);
-            scheduleAuto();
-          }, 4500);
-        };
-
-        const updatePause = () => {
-          if (hovered || focused || touching) clearAuto();
-          else scheduleAuto();
-        };
-
-        track.addEventListener('transitionend', (event) => {
-          if (event.target !== track || event.propertyName !== 'transform') return;
-          animating = false;
-          normalize();
+      const scrollPage = (direction: number) => {
+        viewport.scrollBy({
+          left: direction * viewport.clientWidth * 0.8 * (rtl ? -1 : 1),
+          behavior: motionQuery.matches ? 'auto' : 'smooth',
         });
+      };
 
-        previous?.addEventListener('click', () => move(-1));
-        next?.addEventListener('click', () => move(1));
-
-        root.addEventListener('mouseenter', () => {
-          hovered = true;
-          updatePause();
-        });
-        root.addEventListener('mouseleave', () => {
-          hovered = false;
-          updatePause();
-        });
-        root.addEventListener('focusin', () => {
-          focused = true;
-          updatePause();
-        });
-        root.addEventListener('focusout', (event) => {
-          if (root.contains(event.relatedTarget as Node | null)) return;
-          focused = false;
-          updatePause();
-        });
-
-        viewport.addEventListener('keydown', (event) => {
-          if (event.key === 'ArrowLeft') {
-            event.preventDefault();
-            move(-1);
-          } else if (event.key === 'ArrowRight') {
-            event.preventDefault();
-            move(1);
-          }
-        });
-
-        viewport.addEventListener(
-          'touchstart',
-          (event) => {
-            if (event.touches.length !== 1) return;
-            touchStartX = event.touches[0].clientX;
-            touchStartY = event.touches[0].clientY;
-            touching = true;
-            updatePause();
-          },
-          { passive: true },
-        );
-        viewport.addEventListener(
-          'touchend',
-          (event) => {
-            if (!touching) return;
-            touching = false;
-            const touch = event.changedTouches[0];
-            const deltaX = touch.clientX - touchStartX;
-            const deltaY = touch.clientY - touchStartY;
-            if (Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
-              suppressClick = true;
-              move(deltaX < 0 ? 1 : -1);
-              window.setTimeout(() => {
-                suppressClick = false;
-              }, 350);
-            }
-            updatePause();
-          },
-          { passive: true },
-        );
-        viewport.addEventListener(
-          'touchcancel',
-          () => {
-            touching = false;
-            updatePause();
-          },
-          { passive: true },
-        );
-        viewport.addEventListener(
-          'click',
-          (event) => {
-            if (!suppressClick) return;
-            event.preventDefault();
-            event.stopPropagation();
-            suppressClick = false;
-          },
-          true,
-        );
-
-        motionQuery.addEventListener('change', (event) => {
-          reducedMotion = event.matches;
-          if (reducedMotion) {
-            clearAuto();
-            animating = false;
-            normalize();
-          } else {
-            scheduleAuto();
-          }
-        });
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) clearAuto();
-          else updatePause();
-        });
-        window.addEventListener('resize', updateMetrics);
-
-        updateMetrics();
-        scheduleAuto();
-      }
+      previous.addEventListener('click', () => scrollPage(-1));
+      next.addEventListener('click', () => scrollPage(1));
+      viewport.addEventListener('scroll', updateButtons, { passive: true });
+      window.addEventListener('resize', updateButtons);
+      updateButtons();
     }
   }
 
-  // Hydrate visitor continue-reading cards from localStorage
-  const section = document.getElementById('visitor-continue-section');
-  const grid = document.getElementById('visitor-continue-grid');
-  if (section && grid) {
-    const chPrefix = section.getAttribute('data-ch-prefix') || 'Ch.';
-    const ids: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith('mangaread_read_')) continue;
-      try {
-        const state = JSON.parse(localStorage.getItem(key) || '{}');
-        if (Object.values(state).some((v: any) => v && v.status === 'started')) {
-          ids.push(key.replace('mangaread_read_', ''));
-        }
-      } catch { /* ignore */ }
-    }
+  // Hydrate visitor continue-reading cards from localStorage.
+  {
+    const section = document.getElementById('visitor-continue-section');
+    const grid = document.getElementById('visitor-continue-grid');
+    if (section && grid) {
+      const chPrefix = section.getAttribute('data-ch-prefix') || 'Ch.';
 
-    if (ids.length > 0) {
-      fetch('/api/progress-series?ids=' + encodeURIComponent(ids.join(',')))
-        .then((r) => (r.ok ? r.json() : []))
-        .then((items: any[]) => {
-          if (!Array.isArray(items) || items.length === 0) return;
-          section.classList.remove('hidden');
-          grid.innerHTML = items
-            .map((item) => {
-              const pct = item.total_pages > 0 ? Math.round((item.page / item.total_pages) * 100) : 12;
-              const title = escapeHtml(String(item.title || '?'));
-              const coverUrl = item.cover_url ? escapeHtml(String(item.cover_url)) : '';
-              const cover = coverUrl
-                ? `<img src="${coverUrl}" alt="" width="80" height="120" sizes="80px" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-500 group-hover:scale-105" />`
-                : `<div class="flex h-full w-full items-center justify-center bg-zinc-900 font-display text-4xl font-bold text-zinc-700">${title.charAt(0).toUpperCase()}</div>`;
-              return `
-                <a href="/read/${item.manga_id}/${item.chapter_id}" class="group block" aria-label="${title}">
-                  <div class="hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] group-hover:ring-accent-border">
-                    ${cover}
-                    <span class="frosted-pill absolute top-2.5 left-2.5 z-10 rounded-md px-2 py-0.5 font-display text-[11px] font-semibold text-zinc-100 tabular-nums">${escapeHtml(chPrefix)} ${item.chapter_number}</span>
-                    <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 z-10 h-2/3" aria-hidden="true"></div>
-                    <div class="absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pt-8">
-                      <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold text-white drop-shadow-md group-hover:text-accent">${title}</h3>
-                    </div>
-                    <div class="absolute inset-x-0 bottom-0 z-20 h-1 bg-white/15"><div class="h-full bg-accent" style="width:${pct}%"></div></div>
-                  </div>
-                </a>
-              `;
-            })
-            .join('');
-        })
-        .catch(() => {});
+      interface StartedEntry {
+        seriesId: string;
+        chapterId: string;
+        page: number;
+        updated: number;
+      }
+
+      const started: StartedEntry[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('mangaread_read_')) continue;
+        try {
+          const state = JSON.parse(localStorage.getItem(key) || '{}');
+          if (!state || typeof state !== 'object') continue;
+          let best: StartedEntry | null = null;
+          for (const [entryKey, value] of Object.entries(state)) {
+            const entry = value as { status?: string; page?: number; updated?: string } | null;
+            if (!entryKey.startsWith('ch_') || !entry || entry.status !== 'started') continue;
+            const updated = Date.parse(entry.updated || '') || 0;
+            if (!best || updated > best.updated) {
+              best = {
+                seriesId: key.slice('mangaread_read_'.length),
+                chapterId: entryKey.slice(3),
+                page: typeof entry.page === 'number' ? entry.page : 1,
+                updated,
+              };
+            }
+          }
+          if (best) started.push(best);
+        } catch {
+          // Corrupt JSON in one key must not break the others.
+        }
+      }
+
+      started.sort((a, b) => b.updated - a.updated);
+      const top = started.slice(0, 12);
+
+      if (top.length > 0) {
+        const ids = top.map((entry) => entry.seriesId).join(',');
+        const chapters = top.map((entry) => entry.chapterId).join(',');
+        fetch(
+          `/api/progress-series?ids=${encodeURIComponent(ids)}&chapters=${encodeURIComponent(chapters)}`,
+        )
+          .then((res) => (res.ok ? res.json() : []))
+          .then((items: any[]) => {
+            if (!Array.isArray(items) || items.length === 0) return;
+            const bySeries = new Map<string, any>();
+            for (const item of items) bySeries.set(String(item.id), item);
+            section.classList.remove('hidden');
+            grid.innerHTML = top
+              .map((entry) => {
+                const item = bySeries.get(entry.seriesId);
+                if (!item) return '';
+                const matched = String(item.chapter_id) === entry.chapterId;
+                const totalPages = typeof item.total_pages === 'number' ? item.total_pages : 0;
+                const progressPercent =
+                  matched && totalPages > 0 ? Math.round((entry.page / totalPages) * 100) : 0;
+                const hash = matched && entry.page > 1 ? `#p=${entry.page}` : '';
+                return cardHtml({
+                  href: `/read/${item.manga_id}/${item.chapter_id}${hash}`,
+                  title: String(item.title || '?'),
+                  coverUrl: item.cover_url ? String(item.cover_url) : null,
+                  subtitle: `${chPrefix} ${item.chapter_number}`,
+                  progressPercent,
+                });
+              })
+              .join('');
+          })
+          .catch(() => {});
+      }
     }
   }
 </script>
