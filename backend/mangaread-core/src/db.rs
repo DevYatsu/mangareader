@@ -781,7 +781,9 @@ pub fn update_series_title(conn: &Connection, series_id: i64, title: &str) -> Re
 }
 
 /// Maximum chapters per series in recent/updates lists, so one series
-/// receiving many chapters at once cannot fill the whole list.
+/// receiving many chapters at once cannot fill the whole list. A sync stamps its
+/// whole batch with one `created_at` and inserts newest first, so ties must be
+/// broken by chapter number, not id.
 const MAX_CHAPTERS_PER_SERIES: i64 = 4;
 
 /// Get the most recently scraped chapters with their series info.
@@ -792,7 +794,7 @@ pub fn list_recent_chapters(conn: &Connection, limit: i64) -> Result<Vec<RecentC
                     m.id AS manga_id, m.series_id, s.title AS series_title,
                     COALESCE(s.cover_override, m.cover_url) AS cover_url,
                     ROW_NUMBER() OVER (PARTITION BY m.series_id
-                                       ORDER BY c.created_at DESC, c.id DESC) AS rn
+                                       ORDER BY c.created_at DESC, c.number DESC) AS rn
              FROM chapters c
              JOIN manga m ON m.id = c.manga_id
              JOIN series s ON s.id = m.series_id
@@ -802,7 +804,7 @@ pub fn list_recent_chapters(conn: &Connection, limit: i64) -> Result<Vec<RecentC
                 manga_id, series_id, series_title, cover_url
          FROM ranked
          WHERE rn <= ?2
-         ORDER BY created_at DESC, id DESC
+         ORDER BY created_at DESC, series_id DESC, number DESC
          LIMIT ?1",
     )?;
     let rows = stmt.query_map(rusqlite::params![limit, MAX_CHAPTERS_PER_SERIES], |row| {
@@ -2207,7 +2209,7 @@ pub fn library_updates(
                     m.id AS manga_id, m.series_id, s.title AS series_title,
                     COALESCE(s.cover_override, m.cover_url) AS cover_url,
                     ROW_NUMBER() OVER (PARTITION BY m.series_id
-                                       ORDER BY c.created_at DESC, c.id DESC) AS rn
+                                       ORDER BY c.created_at DESC, c.number DESC) AS rn
              FROM chapters c
              JOIN manga m ON m.id = c.manga_id
              JOIN series s ON s.id = m.series_id
@@ -2218,7 +2220,7 @@ pub fn library_updates(
                 manga_id, series_id, series_title, cover_url
          FROM ranked
          WHERE rn <= ?3
-         ORDER BY created_at DESC, id DESC
+         ORDER BY created_at DESC, series_id DESC, number DESC
          LIMIT ?2",
     )?;
     let rows = stmt.query_map(
@@ -3171,7 +3173,8 @@ mod tests {
     fn list_recent_chapters_caps_at_four_per_series() {
         let conn = mem();
         // Series A: 8 chapters, Series B: 1 chapter.
-        let chapters_a: Vec<f64> = (1..=8).map(|n| n as f64).collect();
+        // Inserted newest first, as scrapers do.
+        let chapters_a: Vec<f64> = (1..=8).rev().map(|n| n as f64).collect();
         let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
         let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
         let rows = list_recent_chapters(&conn, 100).unwrap();
@@ -3192,7 +3195,8 @@ mod tests {
     fn library_updates_caps_at_four_per_series() {
         let conn = mem();
         let u = create_user(&conn, &new_user("u@x.io", Role::Member)).unwrap();
-        let chapters_a: Vec<f64> = (1..=8).map(|n| n as f64).collect();
+        // Inserted newest first, as scrapers do.
+        let chapters_a: Vec<f64> = (1..=8).rev().map(|n| n as f64).collect();
         let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
         let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
         set_shelf(&conn, u, a, Shelf::Reading).unwrap();
@@ -3202,6 +3206,12 @@ mod tests {
         let count_b = rows.iter().filter(|r| r.series_id == b).count();
         assert_eq!(count_a, 4, "series A is capped at 4 chapters");
         assert_eq!(count_b, 1, "series B still appears");
+        let nums_a: Vec<f64> = rows
+            .iter()
+            .filter(|r| r.series_id == a)
+            .map(|r| r.chapter_number)
+            .collect();
+        assert_eq!(nums_a, [8.0, 7.0, 6.0, 5.0]);
     }
 
     #[test]

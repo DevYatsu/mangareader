@@ -92,10 +92,6 @@ function groupBySeries(chapters: RecentChapterDto[]): SeriesChapterGroup[] {
     }
     group.chapters.push(ch);
   }
-  // A batch sync stamps all its chapters alike: show the highest numbers, not the oldest.
-  for (const group of groups) {
-    group.chapters.sort((a, b) => b.chapter_number - a.chapter_number);
-  }
   return groups;
 }
 
