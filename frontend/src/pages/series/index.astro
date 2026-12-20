@@ -7,7 +7,7 @@ import { chapterCountLabel } from '../../lib/time';
 import { resolveLocale, getMessages } from '../../i18n';
 
 const q = Astro.url.searchParams.get('q')?.trim() || '';
-const sort = Astro.url.searchParams.get('sort') || 'updated';
+const sort = Astro.url.searchParams.get('sort') || (q ? 'relevance' : 'updated');
 const after = Astro.url.searchParams.get('after') || '';
 
 const params = new URLSearchParams();
@@ -28,22 +28,33 @@ const list: SeriesListResponse = listRes.data ?? {
   next: null,
   sort,
   q,
+  total: null,
 };
 
+const resultCount = list.total ?? list.cards.length;
+
 const sortOptions = [
+  ...(q ? [{ key: 'relevance', label: t.series.sortRelevance }] : []),
   { key: 'updated', label: t.series.sortUpdated },
   { key: 'added', label: t.series.sortAdded },
   { key: 'az', label: t.series.sortTitle },
 ];
 
-const nextHref = list.next
-  ? `/series?${new URLSearchParams({ sort: list.sort, after: list.next }).toString()}`
-  : null;
+function buildHref(overrides: Record<string, string | null>): string {
+  const p = new URLSearchParams();
+  if (q) p.set('q', q);
+  p.set('sort', overrides.sort ?? list.sort);
+  if (overrides.after) p.set('after', overrides.after);
+  return `/series?${p.toString()}`;
+}
+
+const nextHref = list.next ? buildHref({ after: list.next }) : null;
+const firstPageHref = buildHref({ after: null });
 ---
 
-<BaseLayout title={t.series.browseTitle} meta={meta} activeNav="series" hideNavSearch={true}>
-  <!-- Sticky Filter / Sort Toolbar -->
-  <div class="sticky top-14 z-30 border-b border-white/[0.06] bg-obsidian/85 backdrop-blur-xl">
+<BaseLayout title={t.series.browseTitle} meta={meta} activeNav="series" hideNavSearch={true} fullBleed={true}>
+  <!-- Sticky Filter / Sort Toolbar (sticky from sm up; full viewport width) -->
+  <div class="sm:sticky top-14 z-30 border-b border-white/[0.06] bg-obsidian/85 backdrop-blur-xl">
     <div class="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <!-- Title + result count -->
@@ -53,9 +64,10 @@ const nextHref = list.next
           </h1>
           <span
             id="catalog-result-count"
+            aria-live="polite"
             class:list={[
-              'inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent',
-              !q && 'hidden',
+              'items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent',
+              q ? 'inline-flex' : 'hidden',
             ]}
           >
             <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -63,7 +75,7 @@ const nextHref = list.next
               <path d="m21 21-4.3-4.3" />
             </svg>
             <span id="catalog-result-count-text">
-              {list.cards.length} {list.cards.length === 1 ? t.series.resultSingular : t.series.resultPlural}
+              {resultCount} {resultCount === 1 ? t.series.resultSingular : t.series.resultPlural}
             </span>
           </span>
         </div>
@@ -75,17 +87,24 @@ const nextHref = list.next
           method="get"
           role="search"
           data-sort={list.sort}
+          data-after={after}
           data-result-singular={t.series.resultSingular}
           data-result-plural={t.series.resultPlural}
           data-no-match={t.series.noMatch}
           data-no-match-hint={t.series.noMatchHint}
           data-back-to-all={t.series.backToAll}
+          data-sort-relevance={t.series.sortRelevance}
+          data-sort-updated={t.series.sortUpdated}
+          data-sort-added={t.series.sortAdded}
+          data-sort-title={t.series.sortTitle}
+          data-next-page={t.series.nextPage}
+          data-pagination={t.ui.pagination}
           class="flex w-full max-w-sm items-center gap-2"
         >
-          <input type="hidden" name="sort" value={list.sort} />
+          {list.sort !== 'updated' && <input type="hidden" name="sort" value={list.sort} />}
           <div class="relative flex-1">
             <svg
-              class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+              class="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -103,19 +122,19 @@ const nextHref = list.next
               autocomplete="off"
               placeholder={t.series.searchPlaceholder}
               aria-label={t.series.searchPlaceholder}
-              class="w-full rounded-lg border border-white/10 bg-surface py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              class="w-full rounded-lg border border-white/10 bg-surface py-2 ps-9 pe-8 max-sm:pe-14 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
             <span
               id="catalog-search-spinner"
-              class="pointer-events-none absolute right-2.5 top-1/2 hidden h-3.5 w-3.5 -translate-y-1/2 animate-spin rounded-full border-2 border-white/15 border-t-accent"
+              class="pointer-events-none absolute end-2.5 top-1/2 hidden h-3.5 w-3.5 -translate-y-1/2 animate-spin rounded-full border-2 border-white/15 border-t-accent"
               aria-hidden="true"
             />
             <button
               id="catalog-clear-btn"
               type="button"
               class:list={[
-                'pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 transition hover:text-zinc-200 cursor-pointer',
-                !q && 'hidden',
+                'pointer-events-auto absolute end-2 top-1/2 -translate-y-1/2 items-center justify-center rounded p-1 text-zinc-400 transition hover:text-zinc-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:min-h-10 max-sm:min-w-10',
+                q ? 'inline-flex' : 'hidden',
               ]}
               aria-label={t.series.clearBtn}
             >
@@ -127,21 +146,20 @@ const nextHref = list.next
         </form>
       </div>
 
-      <!-- Segmented sort pills -->
-      <div class="mt-3 flex items-center gap-2">
-        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">{t.series.sortBy}</span>
-        <div class="segmented">
+      <!-- Segmented sort pills: always visible; relevance pill appears only with a query -->
+      <div id="catalog-sort-row" class="mt-3 items-center gap-2 flex">
+        <span class="shrink-0 text-xs font-medium uppercase tracking-wider text-zinc-400">{t.series.sortBy}</span>
+        <div class="segmented no-scrollbar overflow-x-auto max-w-full" id="catalog-sort-pills">
           {sortOptions.map((opt) => {
             const active = list.sort === opt.key;
-            const href = q
-              ? `/series?q=${encodeURIComponent(q)}&sort=${opt.key}`
-              : `/series?sort=${opt.key}`;
+            const href = buildHref({ sort: opt.key, after: null });
             return (
               <a
                 href={href}
                 aria-current={active ? 'page' : undefined}
                 data-active={active}
-                class="segmented-item"
+                data-sort-key={opt.key}
+                class="segmented-item inline-flex items-center whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:min-h-10"
               >
                 {opt.label}
               </a>
@@ -168,7 +186,7 @@ const nextHref = list.next
         {(q || after) && (
           <a
             href="/series"
-            class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12]"
+            class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.series.backToAll}
           </a>
@@ -182,21 +200,22 @@ const nextHref = list.next
               href={`/series/${s.id}`}
               title={s.title}
               coverUrl={s.cover_url}
-              badge={chapterCountLabel(s.chapter_count)}
+              subtitle={chapterCountLabel(s.chapter_count, locale)}
               eager={idx < 4}
             />
           ))}
         </div>
 
         {(after || nextHref) && (
-          <nav id="catalog-pagination" class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label="Pagination">
+          <nav class="mt-8 flex items-center justify-between border-t border-white/[0.06] pt-6" aria-label={t.ui.pagination}>
             <div>
               {after && (
                 <a
-                  href={`/series?sort=${list.sort}`}
-                  class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-surface-elevated"
+                  href={firstPageHref}
+                  class="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  &larr; {t.series.firstPage}
+                  <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&larr;</span>
+                  {t.series.firstPage}
                 </a>
               )}
             </div>
@@ -204,9 +223,10 @@ const nextHref = list.next
               {nextHref && (
                 <a
                   href={nextHref}
-                  class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover"
+                  class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  {t.series.nextPage} &rarr;
+                  {t.series.nextPage}
+                  <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
                 </a>
               )}
             </div>
@@ -218,7 +238,9 @@ const nextHref = list.next
 </BaseLayout>
 
 <script>
+  import { cardHtml } from '../../lib/card';
   import { chapterCountLabel } from '../../lib/time';
+  import { ui } from '../../lib/ui';
 
   const form = document.getElementById('catalog-search-form') as HTMLFormElement | null;
   const input = document.getElementById('catalog-search-input') as HTMLInputElement | null;
@@ -226,109 +248,173 @@ const nextHref = list.next
   const spinner = document.getElementById('catalog-search-spinner');
   const countBadge = document.getElementById('catalog-result-count');
   const countText = document.getElementById('catalog-result-count-text');
+  const sortPills = document.getElementById('catalog-sort-pills');
   const container = document.getElementById('catalog-results-container');
 
-  function escapeHtml(str: string): string {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  // Display state must be exclusive: toggle both the display class and `hidden`.
+  function setCountVisible(visible: boolean) {
+    countBadge?.classList.toggle('hidden', !visible);
+    countBadge?.classList.toggle('inline-flex', visible);
   }
 
-  function renderCard(s: { id: number; title: string; cover_url: string | null; chapter_count: number }): string {
-    const title = escapeHtml(s.title);
-    const badge = escapeHtml(chapterCountLabel(s.chapter_count));
-    const cover = s.cover_url
-      ? `<img src="${escapeHtml(s.cover_url)}" alt="${title}" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]" />`
-      : `<div class="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-surface-elevated to-obsidian p-4 text-center"><span class="font-display text-3xl font-bold text-zinc-700">${escapeHtml(s.title.slice(0, 2).toUpperCase())}</span></div>`;
-    return `
-      <a href="/series/${s.id}" aria-label="${title}" class="group relative flex flex-col focus:outline-none">
-        <div class="koma-frame hover-lift relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-surface shadow-lg shadow-black/40 transition-all duration-300 group-hover:border-accent-border group-hover:shadow-2xl group-hover:shadow-black/70">
-          ${cover}
-          <div class="cover-scrim pointer-events-none absolute inset-x-0 bottom-0 h-3/5"></div>
-          <span class="frosted-pill absolute right-2 top-2 rounded-md px-2 py-0.5 text-[11px] font-semibold text-zinc-100 tabular-nums">${badge}</span>
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pt-10">
-            <h3 class="line-clamp-2 font-display text-[13px] font-bold leading-snug text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] transition-colors group-hover:text-accent">${title}</h3>
-          </div>
-        </div>
-      </a>
-    `;
+  function setClearVisible(visible: boolean) {
+    clearBtn?.classList.toggle('hidden', !visible);
+    clearBtn?.classList.toggle('inline-flex', visible);
+  }
+
+  function toastError() {
+    (window as any).showToast?.(ui.genericError, 'error');
   }
 
   if (form && input && container) {
-    const sort = form.dataset.sort || 'updated';
     const singular = form.dataset.resultSingular || 'result';
     const plural = form.dataset.resultPlural || 'results';
     const noMatch = form.dataset.noMatch || 'No results for';
     const noMatchHint = form.dataset.noMatchHint || 'Try a different search term.';
     const backToAll = form.dataset.backToAll || 'Back to all series';
+    const nextPageLabel = form.dataset.nextPage || 'Next page';
+    const sortLabels: Record<string, string> = {
+      relevance: form.dataset.sortRelevance || 'Relevance',
+      updated: form.dataset.sortUpdated || 'Latest updates',
+      added: form.dataset.sortAdded || 'Newly added',
+      az: form.dataset.sortTitle || 'A–Z',
+    };
     const initialHtml = container.innerHTML;
     let timer: number | null = null;
     let controller: AbortController | null = null;
+    let currentSort = form.dataset.sort || 'updated';
+    let currentQuery = input.value.trim();
 
-    async function runSearch(rawQuery: string) {
+    function buildUrl(params: Record<string, string | null>): string {
+      const p = new URLSearchParams();
+      if (currentQuery) p.set('q', currentQuery);
+      p.set('sort', params.sort ?? currentSort);
+      if (params.after) p.set('after', params.after);
+      return `/series?${p.toString()}`;
+    }
+
+    function renderSortPills(activeKey: string, hasQuery: boolean) {
+      if (!sortPills) return;
+      const keys = [...(hasQuery ? ['relevance'] : []), 'updated', 'added', 'az'];
+      sortPills.innerHTML = keys
+        .map((key) => {
+          const active = key === activeKey;
+          const href = buildUrl({ sort: key, after: null }).replace(/&/g, '&amp;');
+          return `<a href="${href}"${active ? ' aria-current="page"' : ''} data-active="${active}" data-sort-key="${key}" class="segmented-item inline-flex items-center whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:min-h-10">${sortLabels[key]}</a>`;
+        })
+        .join('');
+    }
+
+    // Live results always show the first page, so only "next" can exist here.
+    function paginationHtml(next: string | null): string {
+      if (!next) return '';
+      return `<nav class="mt-8 flex items-center justify-end border-t border-white/[0.06] pt-6" aria-label="${form!.dataset.pagination}"><a href="${buildUrl({ after: next }).replace(/&/g, '&amp;')}" class="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">${nextPageLabel}<span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span></a></nav>`;
+    }
+
+    function showNoMatch(q: string) {
+      const wrapper = document.createElement('div');
+      wrapper.className =
+        'flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center';
+      const title = document.createElement('p');
+      title.className = 'font-display text-lg font-semibold text-zinc-200';
+      title.textContent = `${noMatch} "${q}"`;
+      const hint = document.createElement('p');
+      hint.className = 'mt-1.5 text-sm text-zinc-400';
+      hint.textContent = noMatchHint;
+      const back = document.createElement('a');
+      back.href = '/series';
+      back.className =
+        'mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+      back.textContent = backToAll;
+      wrapper.append(title, hint, back);
+      container!.replaceChildren(wrapper);
+    }
+
+    async function runSearch(rawQuery: string, newSort?: string) {
       const q = rawQuery.trim();
-      clearBtn?.classList.toggle('hidden', q.length === 0);
+      if (newSort) currentSort = newSort;
+      // A new search ranks by relevance; relevance means nothing without a query.
+      else if (q && !currentQuery) currentSort = 'relevance';
+      else if (!q && currentSort === 'relevance') currentSort = 'updated';
+      currentQuery = q;
+      setClearVisible(q.length > 0);
 
       const url = new URL(window.location.href);
       if (q) {
         url.searchParams.set('q', q);
-        url.searchParams.delete('after');
       } else {
         url.searchParams.delete('q');
       }
-      url.searchParams.set('sort', sort);
+      url.searchParams.delete('after');
+      url.searchParams.set('sort', currentSort);
       window.history.replaceState({}, '', url.pathname + url.search);
 
       if (controller) controller.abort();
 
-      if (!q && !new URLSearchParams(window.location.search).get('q')) {
+      if (!q) {
         spinner?.classList.add('hidden');
-        countBadge?.classList.add('hidden');
-        if (!form!.dataset.initialQuery) {
+        setCountVisible(false);
+        renderSortPills(currentSort, false);
+        if (!form!.dataset.initialQuery && !form!.dataset.after && currentSort === form!.dataset.sort) {
           container!.innerHTML = initialHtml;
           return;
         }
+        // The page loaded with other results: navigate so none of them remain.
+        window.location.assign(buildUrl({ sort: currentSort, after: null }));
+        return;
       }
 
       controller = new AbortController();
+      const myController = controller;
       spinner?.classList.remove('hidden');
-      clearBtn?.classList.add('hidden');
+      setClearVisible(false);
+      renderSortPills(currentSort, true);
 
       try {
-        const params = new URLSearchParams({ sort });
-        if (q) params.set('q', q);
-        const res = await fetch(`/api/v1/series?${params.toString()}`, { signal: controller.signal });
-        if (!res.ok) return;
+        const params = new URLSearchParams({ sort: currentSort });
+        params.set('q', q);
+        const res = await fetch(`/api/v1/series?${params.toString()}`, { signal: myController.signal });
+        if (myController.signal.aborted) return;
+        if (!res.ok) {
+          toastError();
+          return;
+        }
         const data = await res.json();
-        const cards = Array.isArray(data.cards) ? data.cards : [];
+        const cards: any[] = Array.isArray(data.cards) ? data.cards : [];
+        const total = typeof data.total === 'number' ? data.total : cards.length;
 
         if (countBadge && countText) {
-          countBadge.classList.toggle('hidden', q.length === 0);
-          countText.textContent = `${cards.length} ${cards.length === 1 ? singular : plural}`;
+          setCountVisible(true);
+          countText.textContent = `${total} ${total === 1 ? singular : plural}`;
         }
 
         if (cards.length === 0) {
-          container!.innerHTML = `
-            <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/50 px-6 py-20 text-center">
-              <p class="font-display text-lg font-semibold text-zinc-200">${escapeHtml(noMatch)} "${escapeHtml(q)}"</p>
-              <p class="mt-1.5 text-sm text-zinc-400">${escapeHtml(noMatchHint)}</p>
-              <a href="/series?sort=${encodeURIComponent(sort)}" class="mt-5 rounded-xl bg-white/[0.07] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/[0.12]">${escapeHtml(backToAll)}</a>
-            </div>
-          `;
+          showNoMatch(q);
         } else {
           container!.innerHTML = `
             <div class="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-              ${cards.map(renderCard).join('')}
+              ${cards
+                .map((s) =>
+                  cardHtml({
+                    href: `/series/${s.id}`,
+                    title: s.title,
+                    coverUrl: s.cover_url,
+                    subtitle: chapterCountLabel(s.chapter_count),
+                  }),
+                )
+                .join('')}
             </div>
+            ${paginationHtml(data.next ?? null)}
           `;
         }
       } catch (err) {
         if ((err as DOMException)?.name === 'AbortError') return;
+        toastError();
       } finally {
-        spinner?.classList.add('hidden');
-        clearBtn?.classList.toggle('hidden', input!.value.trim().length === 0);
+        if (!myController.signal.aborted) {
+          spinner?.classList.add('hidden');
+          setClearVisible(input!.value.trim().length > 0);
+        }
       }
     }
 
@@ -336,7 +422,7 @@ const nextHref = list.next
 
     input.addEventListener('input', () => {
       const val = input.value;
-      clearBtn?.classList.toggle('hidden', val.trim().length === 0);
+      setClearVisible(val.trim().length > 0);
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => runSearch(val), 220);
     });
@@ -346,6 +432,21 @@ const nextHref = list.next
       input.focus();
       if (timer !== null) window.clearTimeout(timer);
       runSearch('');
+    });
+
+    // Sort pill clicks: intercept and re-run search with the new sort.
+    sortPills?.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const link = target.closest('a[data-sort-key]') as HTMLAnchorElement | null;
+      if (!link) return;
+      e.preventDefault();
+      const newSort = link.dataset.sortKey || 'updated';
+      const q = input.value.trim();
+      if (q) {
+        runSearch(q, newSort);
+      } else {
+        window.location.href = buildUrl({ sort: newSort, after: null });
+      }
     });
   }
 </script>

@@ -55,10 +55,8 @@ pub struct AppState {
     /// Starts a background scrape job; returns whether it started.
     pub spawn_job: Arc<dyn Fn(crate::scraper_helper::Job) -> bool + Send + Sync>,
     /// Outbound mail (SMTP in production, in-memory in tests).
-    #[allow(dead_code)]
     pub mailer: Arc<dyn crate::email::Mailer>,
-    /// Sliding-window limits for mail-sending endpoints.
-    #[allow(dead_code)]
+    /// Sliding-window limits for mail-sending and auth endpoints.
     pub rate_limiter: crate::rate_limit::RateLimiter,
     /// Fetches and caches reader page images (`/img/{page_id}`).
     pub images: crate::image_proxy::ImageProxy,
@@ -177,6 +175,20 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/auth/login",
             post(crate::routes::api_v1::auth_login),
+        )
+        .route(
+            "/api/v1/auth/register",
+            post(crate::routes::account::register),
+        )
+        .route(
+            "/api/v1/auth/register/{token}",
+            get(crate::routes::account::register_peek)
+                .post(crate::routes::account::register_complete),
+        )
+        .route("/api/v1/auth/forgot", post(crate::routes::account::forgot))
+        .route(
+            "/api/v1/auth/reset/{token}",
+            post(crate::routes::account::reset),
         )
         .route(
             "/api/v1/auth/logout",

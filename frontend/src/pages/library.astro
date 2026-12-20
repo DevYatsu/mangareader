@@ -37,7 +37,7 @@ const shelfLabel = (key: string, fallback: string) =>
     {lib.authenticated ? (
       <>
         <!-- Shelf Tabs -->
-        <div class="flex flex-wrap items-center gap-2 border-b border-white/[0.07] pb-4">
+        <div class="flex items-center gap-2 border-b border-white/[0.07] pb-4 max-sm:no-scrollbar max-sm:overflow-x-auto">
           {lib.counts.map((item) => {
             const active = item.shelf === lib.active;
             return (
@@ -45,7 +45,7 @@ const shelfLabel = (key: string, fallback: string) =>
                 href={`/library?shelf=${item.shelf}`}
                 aria-current={active ? 'page' : undefined}
                 class:list={[
-                  'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition',
+                  'inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                   active
                     ? 'bg-accent text-accent-fg shadow-md'
                     : 'bg-surface text-zinc-400 ring-1 ring-white/[0.07] hover:bg-surface-elevated hover:text-zinc-100',
@@ -74,7 +74,7 @@ const shelfLabel = (key: string, fallback: string) =>
             </p>
             <a
               href="/series"
-              class="mt-6 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+              class="mt-6 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {t.library.browseSeries}
             </a>
@@ -90,7 +90,7 @@ const shelfLabel = (key: string, fallback: string) =>
                 href={`/series/${s.id}`}
                 title={s.title}
                 coverUrl={s.cover_url}
-                badge={s.chapter_count > 0 ? chapterCountLabel(s.chapter_count) : null}
+                subtitle={s.chapter_count > 0 ? chapterCountLabel(s.chapter_count, locale) : null}
               />
             ))}
           </div>
@@ -103,8 +103,8 @@ const shelfLabel = (key: string, fallback: string) =>
             {t.library.deviceOnlyBanner}
           </p>
           <a
-            href="/login"
-            class="shrink-0 rounded-xl bg-accent px-4 py-2 text-center text-xs font-semibold text-accent-fg hover:bg-accent-hover"
+            href="/login?next=%2Flibrary"
+            class="shrink-0 rounded-xl bg-accent px-4 py-2 text-center text-xs font-semibold text-accent-fg hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
           </a>
@@ -122,7 +122,7 @@ const shelfLabel = (key: string, fallback: string) =>
           <p class="font-display text-lg font-semibold text-zinc-200">{t.library.nothingSaved}</p>
           <a
             href="/series"
-            class="mt-5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+            class="mt-5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.library.browseSeries}
           </a>
@@ -133,6 +133,8 @@ const shelfLabel = (key: string, fallback: string) =>
 </BaseLayout>
 
 <script>
+  import { cardHtml } from '../lib/card';
+
   const grid = document.getElementById('visitor-bookmarks-grid');
   const empty = document.getElementById('visitor-bookmarks-empty');
   if (grid && empty) {
@@ -156,21 +158,13 @@ const shelfLabel = (key: string, fallback: string) =>
             return;
           }
           grid.innerHTML = items
-            .map((s) => {
-              const cover = s.cover_url
-                ? `<img src="${s.cover_url}" alt="" loading="lazy" class="h-full w-full object-cover transition duration-500 group-hover:scale-105" />`
-                : `<div class="flex h-full w-full items-center justify-center bg-zinc-900 font-display text-5xl font-bold text-zinc-700">${(s.title || '?').charAt(0).toUpperCase()}</div>`;
-              return `
-                <a href="/series/${s.id}" aria-label="${s.title}" class="group block">
-                  <div class="koma-sheen relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-surface ring-1 ring-white/[0.08] transition duration-300 group-hover:-translate-y-1 group-hover:ring-accent-border">
-                    ${cover}
-                    <div class="absolute inset-x-0 bottom-0 z-10 border-t border-white/10 bg-obsidian/65 px-3 py-2.5 backdrop-blur-md group-hover:bg-obsidian/80">
-                      <h3 class="line-clamp-2 font-display text-xs sm:text-sm font-semibold text-white group-hover:text-accent">${s.title}</h3>
-                    </div>
-                  </div>
-                </a>
-              `;
-            })
+            .map((s) =>
+              cardHtml({
+                href: `/series/${s.id}`,
+                title: s.title,
+                coverUrl: s.cover_url,
+              }),
+            )
             .join('');
         })
         .catch(() => {

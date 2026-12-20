@@ -85,6 +85,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
     response.headers.set('X-Content-Type-Options', 'nosniff');
   }
 
+  // Token URLs must not leak into referrer headers.
+  if (path.startsWith('/register/') || path.startsWith('/reset/')) {
+    response.headers.set('Referrer-Policy', 'no-referrer');
+  }
+
   // Let API, image proxy, and OAuth routes own their own cache headers.
   if (path.startsWith('/api/') || path.startsWith('/img/') || path.startsWith('/auth/')) {
     return response;
@@ -105,6 +110,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
     path.startsWith('/library') ||
     path.startsWith('/settings') ||
     path.startsWith('/login') ||
+    path.startsWith('/register') ||
+    path.startsWith('/forgot-password') ||
+    path.startsWith('/reset') ||
     path.startsWith('/admin') ||
     path.startsWith('/setup') ||
     path.startsWith('/mod');

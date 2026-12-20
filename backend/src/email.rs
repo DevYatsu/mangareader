@@ -50,7 +50,6 @@ pub enum SignupMode {
     Closed,
 }
 
-#[allow(dead_code)]
 pub fn signup_mode(conn: &rusqlite::Connection) -> SignupMode {
     if MailSettings::load(conn).is_some() {
         SignupMode::Email
@@ -67,7 +66,6 @@ pub fn signup_mode(conn: &rusqlite::Connection) -> SignupMode {
 }
 
 /// SHA-256 of a link token, hex-encoded.
-#[allow(dead_code)]
 pub fn token_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
@@ -146,6 +144,31 @@ impl Mailer for MemoryMailer {
             .unwrap()
             .push((to.to_string(), subject.to_string(), body.to_string()));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl MemoryMailer {
+    /// The first `http…/{path}/{token}` link in the newest message to `to`.
+    pub fn last_link_to(&self, to: &str, path: &str) -> Option<String> {
+        let sent = self.sent.lock().unwrap();
+        let (_, _, body) = sent.iter().rev().find(|(t, _, _)| t == to)?;
+        let marker = format!("/{path}/");
+        let start = body.find(&marker)? + marker.len();
+        let token: String = body[start..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        Some(format!("/{path}/{token}"))
+    }
+
+    pub fn count_to(&self, to: &str) -> usize {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, ..)| t == to)
+            .count()
     }
 }
 

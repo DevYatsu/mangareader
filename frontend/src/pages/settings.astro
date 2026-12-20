@@ -27,7 +27,7 @@ const t = getMessages(locale);
             data-lang-code={l.code}
             aria-pressed={l.code === locale}
             class:list={[
-              'group relative flex flex-col items-center gap-1 overflow-hidden rounded-xl border px-3 py-3 text-sm font-medium transition cursor-pointer',
+              'group relative flex flex-col items-center gap-1 overflow-hidden rounded-xl border px-3 py-3 text-sm font-medium transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50',
               l.code === locale
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-white/10 bg-obsidian text-zinc-300 hover:border-white/20 hover:text-white',
@@ -75,7 +75,7 @@ const t = getMessages(locale);
 
             <button
               type="submit"
-              class="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
+              class="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
             >
               {t.settings.saveProfile}
             </button>
@@ -94,6 +94,7 @@ const t = getMessages(locale);
                 id="settings-current-pw"
                 type="password"
                 required
+                autocomplete="current-password"
                 class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
             </div>
@@ -107,13 +108,14 @@ const t = getMessages(locale);
                 type="password"
                 required
                 minlength="8"
+                autocomplete="new-password"
                 class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
             </div>
 
             <button
               type="submit"
-              class="rounded-xl bg-white/[0.08] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/[0.14] cursor-pointer"
+              class="rounded-xl bg-white/[0.08] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/[0.14] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
             >
               {t.settings.updatePassword}
             </button>
@@ -125,8 +127,8 @@ const t = getMessages(locale);
         <div class="flex flex-wrap items-center justify-between gap-4">
           <h2 class="font-display text-lg font-bold text-white">{t.auth.signInTitle}</h2>
           <a
-            href="/login"
-            class="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover"
+            href="/login?next=%2Fsettings"
+            class="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
           </a>
@@ -137,6 +139,8 @@ const t = getMessages(locale);
 </BaseLayout>
 
 <script>
+  import { ui } from '../lib/ui';
+
   const toast = (msg: string, tone: 'success' | 'error' = 'success') =>
     (window as any).showToast?.(msg, tone);
 
@@ -146,21 +150,28 @@ const t = getMessages(locale);
       if (!locale) return;
 
       const profileForm = document.getElementById('profile-form') as HTMLFormElement | null;
-      if (profileForm) {
-        const res = await fetch('/api/v1/settings/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: profileForm.dataset.name ?? '', locale }),
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          toast(data.error || 'Could not save language', 'error');
-          return;
+      btn.disabled = true;
+      try {
+        if (profileForm) {
+          const res = await fetch('/api/v1/settings/profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: profileForm.dataset.name ?? '', locale }),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            toast(data.error || ui.genericError, 'error');
+            return;
+          }
         }
-      }
 
-      document.cookie = 'mangaread_lang=' + encodeURIComponent(locale) + '; Path=/; Max-Age=31536000; SameSite=Lax';
-      window.location.reload();
+        document.cookie = 'mangaread_lang=' + encodeURIComponent(locale) + '; Path=/; Max-Age=31536000; SameSite=Lax';
+        window.location.reload();
+      } catch {
+        toast(ui.genericError, 'error');
+      } finally {
+        btn.disabled = false;
+      }
     });
   });
 
@@ -168,38 +179,55 @@ const t = getMessages(locale);
   if (profileForm) {
     profileForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = profileForm.querySelector<HTMLButtonElement>('button[type="submit"]');
       const name = (document.getElementById('settings-name') as HTMLInputElement).value;
       const locale = profileForm.dataset.locale ?? 'en';
-      const res = await fetch('/api/v1/settings/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, locale }),
-      });
-      if (res.ok) {
-        document.cookie = 'mangaread_lang=' + encodeURIComponent(locale) + '; Path=/; Max-Age=31536000; SameSite=Lax';
-        window.location.reload();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        toast(data.error || 'Could not save profile', 'error');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/v1/settings/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, locale }),
+        });
+        if (res.ok) {
+          document.cookie = 'mangaread_lang=' + encodeURIComponent(locale) + '; Path=/; Max-Age=31536000; SameSite=Lax';
+          window.location.reload();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          toast(data.error || ui.genericError, 'error');
+        }
+      } catch {
+        toast(ui.genericError, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
     });
   }
 
-  document.getElementById('password-form')?.addEventListener('submit', async (e) => {
+  const passwordForm = document.getElementById('password-form') as HTMLFormElement | null;
+  passwordForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const submitBtn = passwordForm.querySelector<HTMLButtonElement>('button[type="submit"]');
     const current = (document.getElementById('settings-current-pw') as HTMLInputElement).value;
     const next = (document.getElementById('settings-new-pw') as HTMLInputElement).value;
-    const res = await fetch('/api/v1/settings/password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ current, new: next }),
-    });
-    if (res.ok) {
-      (document.getElementById('password-form') as HTMLFormElement).reset();
-      toast('Password updated', 'success');
-    } else {
-      const data = await res.json().catch(() => ({}));
-      toast(data.error || 'Could not update password', 'error');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await fetch('/api/v1/settings/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current, new: next }),
+      });
+      if (res.ok) {
+        passwordForm.reset();
+        toast(ui.passwordUpdated, 'success');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || ui.genericError, 'error');
+      }
+    } catch {
+      toast(ui.genericError, 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 </script>

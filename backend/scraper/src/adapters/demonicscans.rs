@@ -156,12 +156,12 @@ impl SiteAdapter for DemonicscansAdapter {
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
-        // Extract description
+        // Extract description, clean SEO filler
         let description = document
             .select(&SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
-            .map(|s| s.to_string());
+            .and_then(mangaread_core::domain::clean_description);
 
         // Extract author
         let author = document

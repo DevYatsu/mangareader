@@ -1,6 +1,8 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import PasswordField from '../components/PasswordField.astro';
 import { fetchMeta } from '../lib/api';
+import { safeNextPath } from '../lib/nextPath';
 import { getMessages, resolveLocale } from '../i18n';
 
 const meta = await fetchMeta(Astro.request);
@@ -15,6 +17,11 @@ if (meta.needs_setup) {
 if (meta.user) {
   return Astro.redirect('/');
 }
+
+const next = safeNextPath(Astro.url.searchParams.get('next'));
+const nextQuery = next ? `?next=${encodeURIComponent(next)}` : '';
+const resetSuccess = Astro.url.searchParams.get('reset') === '1';
+const signupOpen = meta.signup_mode !== 'closed';
 ---
 
 <BaseLayout title={t.auth.signInTitle} meta={meta} centered={true}>
@@ -23,6 +30,15 @@ if (meta.user) {
       <div class="mb-6">
         <h1 class="font-display text-2xl font-bold tracking-tight text-white">{t.auth.signInTitle}</h1>
       </div>
+
+      {resetSuccess && (
+        <div
+          role="status"
+          class="mb-5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+        >
+          {t.auth.resetSuccess}
+        </div>
+      )}
 
       <div
         id="login-error"
@@ -34,9 +50,12 @@ if (meta.user) {
         id="login-form"
         class="space-y-4"
         data-signing-in={t.auth.signingIn}
-        data-invalid={t.auth.invalidCredentials}
-        data-unreachable={t.auth.serverUnreachable}
         data-sign-in={t.auth.signInTitle}
+        data-err-invalid-credentials={t.auth.invalidCredentials}
+        data-err-rate-limited={t.auth.errRateLimited}
+        data-err-suspended={t.auth.errSuspended}
+        data-err-generic={t.auth.errGeneric}
+        data-unreachable={t.auth.serverUnreachable}
       >
         <div class="space-y-1.5">
           <label for="login-email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -47,31 +66,34 @@ if (meta.user) {
             name="email"
             type="email"
             required
-            autocomplete="email"
-            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            autocomplete="username"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
           />
         </div>
 
-        <div class="space-y-1.5">
-          <label for="login-password" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            {t.auth.password}
-          </label>
-          <input
-            id="login-password"
-            name="password"
-            type="password"
-            required
-            autocomplete="current-password"
-            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
-          />
-        </div>
+        <PasswordField
+          id="login-password"
+          label={t.auth.password}
+          autocomplete="current-password"
+          showLabel={t.auth.showPassword}
+          hideLabel={t.auth.hidePassword}
+        >
+          {meta.password_reset && (
+            <a
+              href="/forgot-password"
+              class="rounded text-xs font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {t.auth.forgotPassword}
+            </a>
+          )}
+        </PasswordField>
 
         <label class="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer">
           <input
             id="login-remember"
             type="checkbox"
             checked
-            class="rounded border-white/20 bg-surface accent-accent"
+            class="rounded border-white/20 bg-surface accent-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
           {t.auth.rememberMe}
         </label>
@@ -79,17 +101,28 @@ if (meta.user) {
         <button
           id="login-submit"
           type="submit"
-          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {t.auth.signInTitle}
         </button>
       </form>
 
+      {signupOpen && (
+        <p class="mt-5 text-center text-sm text-zinc-400">
+          <a
+            href={`/register${nextQuery}`}
+            class="rounded font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {t.auth.createAccount}
+          </a>
+        </p>
+      )}
+
       {meta.oauth_providers.length > 0 && (
         <div class="mt-6 space-y-2.5 border-t border-white/[0.07] pt-6">
           {meta.oauth_providers.map((p) => (
             <a
-              href={`/auth/${p.key}`}
+              href={`/auth/${p.key}${nextQuery}`}
               class="flex w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-white/[0.08]"
             >
               {t.auth.continueWith} {p.label}
@@ -102,6 +135,8 @@ if (meta.user) {
 </BaseLayout>
 
 <script>
+  import { safeNextPath } from '../lib/nextPath';
+
   const form = document.getElementById('login-form') as HTMLFormElement | null;
   const errBox = document.getElementById('login-error');
   const submitBtn = document.getElementById('login-submit') as HTMLButtonElement | null;
@@ -109,9 +144,19 @@ if (meta.user) {
   if (form && errBox && submitBtn) {
     const strings = {
       signingIn: form.dataset.signingIn || '',
-      invalid: form.dataset.invalid || '',
+      invalidCredentials: form.dataset.errInvalidCredentials || '',
+      rateLimited: form.dataset.errRateLimited || '',
+      suspended: form.dataset.errSuspended || '',
+      generic: form.dataset.errGeneric || '',
       unreachable: form.dataset.unreachable || '',
       signIn: form.dataset.signIn || '',
+    };
+    // Server `code` values map to localised messages; the English `error`
+    // text is never displayed.
+    const errorMessages: Record<string, string> = {
+      invalid_credentials: strings.invalidCredentials,
+      rate_limited: strings.rateLimited,
+      suspended: strings.suspended,
     };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -131,10 +176,11 @@ if (meta.user) {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
-          window.location.href = '/';
+          window.location.href = safeNextPath(new URLSearchParams(window.location.search).get('next')) ?? '/';
           return;
         }
-        errBox.textContent = data.error || strings.invalid;
+        errBox.textContent =
+          (typeof data.code === 'string' && errorMessages[data.code]) || strings.generic;
         errBox.classList.remove('hidden');
       } catch {
         errBox.textContent = strings.unreachable;

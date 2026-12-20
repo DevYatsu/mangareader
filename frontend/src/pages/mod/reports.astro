@@ -5,7 +5,7 @@ import { formatChapter } from '../../lib/time';
 import { getMessages, resolveLocale } from '../../i18n';
 
 const meta = await fetchMeta(Astro.request);
-if (!meta.user) return Astro.redirect('/login');
+if (!meta.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
 if (meta.user.role !== 'moderator' && meta.user.role !== 'admin') {
   return Astro.redirect('/');
 }
@@ -48,9 +48,9 @@ const reports = res.data?.reports ?? [];
               <div>
                 <span class="font-display font-bold text-white">{r.author_name}</span>
                 <span class="mx-1.5">·</span>
-                <span>{r.series_title} — Ch. {formatChapter(r.chapter_number)}</span>
+                <span>{r.series_title} — {t.adminSite.modChPrefix} {formatChapter(r.chapter_number)}</span>
                 <span class="mx-1.5">·</span>
-                <span class="text-accent font-semibold">{r.report_count} {r.report_count === 1 ? 'report' : 'reports'}</span>
+                <span class="text-accent font-semibold">{r.report_count} {r.report_count === 1 ? t.adminSite.modReportSingular : t.adminSite.modReportPlural}</span>
               </div>
               {r.chapter_href && (
                 <a href={r.chapter_href} class="text-accent hover:text-accent-hover font-semibold">

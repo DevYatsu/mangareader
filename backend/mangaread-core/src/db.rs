@@ -555,11 +555,56 @@ impl BrowseSort {
     }
 }
 
+/// How search results are ordered. `Relevance` uses FTS bm25 score (or
+/// title order for the substring fallback); the others match browsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchSort {
+    /// Best match first (FTS bm25, or title order for fallback).
+    #[default]
+    Relevance,
+    /// Newest chapter first.
+    Updated,
+    /// Newest series first.
+    Added,
+    /// A–Z by title.
+    Title,
+}
+
+impl SearchSort {
+    pub fn from_param(s: &str) -> Self {
+        match s {
+            "updated" => SearchSort::Updated,
+            "added" => SearchSort::Added,
+            "az" => SearchSort::Title,
+            _ => SearchSort::Relevance,
+        }
+    }
+
+    pub fn param(self) -> &'static str {
+        match self {
+            SearchSort::Relevance => "relevance",
+            SearchSort::Updated => "updated",
+            SearchSort::Added => "added",
+            SearchSort::Title => "az",
+        }
+    }
+}
+
 /// One page of the grid and the cursor for the next page, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowsePage {
     pub cards: Vec<SeriesCard>,
     pub next: Option<String>,
+}
+
+/// One page of search results with the cursor for the next page and total.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPage {
+    pub cards: Vec<SeriesCard>,
+    /// Opaque cursor (decimal offset) for the next page, or `None`.
+    pub next: Option<String>,
+    /// Total number of matches for the query.
+    pub total: i64,
 }
 
 /// One page of the series grid with keyset pagination.
@@ -615,7 +660,10 @@ pub fn browse_series(
 
 /// Rebuild the full-text index from series and their source entries.
 ///
-/// A full rebuild is a single statement and takes milliseconds at the
+/// Descriptions are added separately so that source SEO templates stay out:
+/// indexed, they would make words like "free" match most of the catalog.
+///
+/// A full rebuild takes milliseconds at the
 /// 1-20-reader scale this app targets, so it runs at boot, after scans, at
 /// the end of each sync pass, and after admin catalog edits, instead of
 /// per-row triggers spread over every write path (KISS).
@@ -623,16 +671,31 @@ pub fn rebuild_search_index(conn: &Connection) -> Result<(), Error> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM series_search", [])?;
     tx.execute(
-        "INSERT INTO series_search (series_id, title, other_titles, authors, description)
-         SELECT s.id, s.title,
+        "INSERT INTO series_search (rowid, series_id, title, other_titles, authors, description)
+         SELECT s.id, s.id, s.title,
                 COALESCE(group_concat(DISTINCT m.title), ''),
                 COALESCE(group_concat(DISTINCT m.author), ''),
-                COALESCE(MAX(m.description), '')
+                ''
          FROM series s
          LEFT JOIN manga m ON m.series_id = s.id
          GROUP BY s.id",
         [],
     )?;
+    {
+        let mut select = tx.prepare(
+            "SELECT series_id, description FROM manga
+             WHERE series_id IS NOT NULL AND description IS NOT NULL",
+        )?;
+        let mut update =
+            tx.prepare("UPDATE series_search SET description = ?2 WHERE rowid = ?1")?;
+        let mut rows = select.query([])?;
+        while let Some(row) = rows.next()? {
+            let description: String = row.get(1)?;
+            if let Some(text) = crate::domain::clean_description(&description) {
+                update.execute(rusqlite::params![row.get::<_, i64>(0)?, text])?;
+            }
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -648,23 +711,74 @@ fn fts_query(q: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+/// Maximum offset accepted as a search cursor. Beyond this, pagination
+/// is not meaningful at the 1-20-reader scale this app targets.
+const MAX_SEARCH_OFFSET: i64 = 1_000_000;
+
 /// Search series cards, best match first, at most `limit`.
 ///
 /// Full-text search covers the title, every source's title for the series,
 /// authors and descriptions, with title hits weighted highest. Queries
 /// under 3 characters, or with no full-text hits, fall back to a substring
 /// match on the title (which also catches fragments inside words).
+///
+/// This is a compatibility wrapper over `search_series_cards_paged` with
+/// relevance sort and no cursor.
 pub fn search_series_cards(
     conn: &Connection,
     q: &str,
     limit: i64,
 ) -> Result<Vec<SeriesCard>, Error> {
+    let page = search_series_cards_paged(conn, q, SearchSort::Relevance, None, limit)?;
+    Ok(page.cards)
+}
+
+/// One page of search results with sorting, offset cursor, and total count.
+///
+/// `after` is a decimal offset string from the previous page's `next`.
+/// An invalid value means the first page; it is clamped to a sane maximum.
+///
+/// The full-text vs substring fallback decision is made once per query
+/// (based on whether any FTS hits exist) and used consistently for every
+/// page, so page 2 past the end of FTS hits is empty, not a fallback switch.
+pub fn search_series_cards_paged(
+    conn: &Connection,
+    q: &str,
+    sort: SearchSort,
+    after: Option<&str>,
+    limit: i64,
+) -> Result<SearchPage, Error> {
     let q = q.trim();
-    if q.chars().count() >= 3
-        && let Some(fts) = fts_query(q)
-    {
-        // bm25 weights per column: id 0, title 10, other titles 5,
-        // authors 2, description 1. Lower bm25 = better.
+    let offset = after
+        .and_then(|s| s.parse::<i64>().ok())
+        .map(|o| o.clamp(0, MAX_SEARCH_OFFSET))
+        .unwrap_or(0);
+
+    // Decide FTS vs fallback once: use FTS only when the query is long
+    // enough and produces at least one hit. Every page of this query
+    // follows the same path.
+    let use_fts = q.chars().count() >= 3
+        && fts_query(q).is_some_and(|fts| {
+            let sql = "SELECT 1 FROM series_search
+                 JOIN series s ON s.id = CAST(series_id AS INTEGER)
+                 WHERE series_search MATCH ?1 AND s.hidden_at IS NULL LIMIT 1";
+            conn.prepare(sql)
+                .and_then(|mut stmt| {
+                    stmt.query_row(rusqlite::params![fts], |_| Ok(()))
+                        .map(|_| true)
+                        .or(Ok(false))
+                })
+                .unwrap_or(false)
+        });
+
+    let (mut cards, total) = if use_fts {
+        let fts = fts_query(q).expect("fts_query checked above");
+        let order = match sort {
+            SearchSort::Relevance => "hits.score, s.id",
+            SearchSort::Updated => "counts.last_at DESC, s.id DESC",
+            SearchSort::Added => "s.id DESC",
+            SearchSort::Title => "lower(s.title), s.id",
+        };
         let sql = format!(
             "{CARD_CTES},
              hits AS (
@@ -675,31 +789,70 @@ pub fn search_series_cards(
              {CARD_FROM}
              JOIN hits ON hits.series_id = s.id
              WHERE s.hidden_at IS NULL
-             ORDER BY hits.score
-             LIMIT ?2"
+             ORDER BY {order}
+             LIMIT ?2 OFFSET ?3"
+        );
+        let count_sql = format!(
+            "{CARD_CTES},
+             hits AS (
+                 SELECT CAST(series_id AS INTEGER) AS series_id
+                 FROM series_search WHERE series_search MATCH ?1
+             )
+             SELECT COUNT(*) FROM series s
+             JOIN counts ON counts.series_id = s.id
+             JOIN hits ON hits.series_id = s.id
+             WHERE s.hidden_at IS NULL"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let hits = stmt
-            .query_map(rusqlite::params![fts, limit], map_card)?
+        let rows = stmt
+            .query_map(rusqlite::params![fts.as_str(), limit + 1, offset], map_card)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if !hits.is_empty() {
-            return Ok(hits.into_iter().map(|(c, _)| c).collect());
-        }
-    }
-    let sql = format!(
-        "{CARD_CTES} {CARD_FROM}
-         WHERE s.hidden_at IS NULL AND s.title LIKE ?1 ESCAPE '\\'
-         ORDER BY lower(s.title), s.id
-         LIMIT ?2"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt
-        .query_map(
-            rusqlite::params![format!("%{}%", escape_like(q)), limit],
-            map_card,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows.into_iter().map(|(c, _)| c).collect())
+        let mut cstmt = conn.prepare(&count_sql)?;
+        let total: i64 = cstmt.query_row(rusqlite::params![fts.as_str()], |row| row.get(0))?;
+        (rows, total)
+    } else {
+        let order = match sort {
+            SearchSort::Relevance | SearchSort::Title => "lower(s.title), s.id",
+            SearchSort::Updated => "counts.last_at DESC, s.id DESC",
+            SearchSort::Added => "s.id DESC",
+        };
+        let sql = format!(
+            "{CARD_CTES} {CARD_FROM}
+             WHERE s.hidden_at IS NULL AND s.title LIKE ?1 ESCAPE '\\'
+             ORDER BY {order}
+             LIMIT ?2 OFFSET ?3"
+        );
+        let count_sql = format!(
+            "{CARD_CTES}
+             SELECT COUNT(*) FROM series s
+             JOIN counts ON counts.series_id = s.id
+             WHERE s.hidden_at IS NULL AND s.title LIKE ?1 ESCAPE '\\'"
+        );
+        let pattern = format!("%{}%", escape_like(q));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![pattern.as_str(), limit + 1, offset],
+                map_card,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut cstmt = conn.prepare(&count_sql)?;
+        let total: i64 = cstmt.query_row(rusqlite::params![pattern.as_str()], |row| row.get(0))?;
+        (rows, total)
+    };
+
+    let next = if cards.len() as i64 > limit {
+        cards.truncate(limit as usize);
+        Some((offset + limit).to_string())
+    } else {
+        None
+    };
+
+    Ok(SearchPage {
+        cards: cards.into_iter().map(|(c, _)| c).collect(),
+        next,
+        total,
+    })
 }
 
 /// Escape `LIKE` wildcards so user input matches literally (SQL `ESCAPE '\'`).
@@ -780,19 +933,34 @@ pub fn update_series_title(conn: &Connection, series_id: i64, title: &str) -> Re
     Ok(())
 }
 
+/// Maximum chapters per series in recent/updates lists, so one series
+/// receiving many chapters at once cannot fill the whole list. A sync stamps its
+/// whole batch with one `created_at` and inserts newest first, so ties must be
+/// broken by chapter number, not id.
+const MAX_CHAPTERS_PER_SERIES: i64 = 4;
+
 /// Get the most recently scraped chapters with their series info.
 pub fn list_recent_chapters(conn: &Connection, limit: i64) -> Result<Vec<RecentChapter>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.number, c.title, c.url, c.created_at,
-                m.id, m.series_id, s.title, COALESCE(s.cover_override, m.cover_url)
-         FROM chapters c
-         JOIN manga m ON m.id = c.manga_id
-         JOIN series s ON s.id = m.series_id
-         WHERE s.hidden_at IS NULL
-         ORDER BY c.created_at DESC
+        "WITH ranked AS (
+             SELECT c.id, c.number, c.title, c.url, c.created_at,
+                    m.id AS manga_id, m.series_id, s.title AS series_title,
+                    COALESCE(s.cover_override, m.cover_url) AS cover_url,
+                    ROW_NUMBER() OVER (PARTITION BY m.series_id
+                                       ORDER BY c.created_at DESC, c.number DESC) AS rn
+             FROM chapters c
+             JOIN manga m ON m.id = c.manga_id
+             JOIN series s ON s.id = m.series_id
+             WHERE s.hidden_at IS NULL
+         )
+         SELECT id, number, title, url, created_at,
+                manga_id, series_id, series_title, cover_url
+         FROM ranked
+         WHERE rn <= ?2
+         ORDER BY created_at DESC, series_id DESC, number DESC
          LIMIT ?1",
     )?;
-    let rows = stmt.query_map(rusqlite::params![limit], |row| {
+    let rows = stmt.query_map(rusqlite::params![limit, MAX_CHAPTERS_PER_SERIES], |row| {
         Ok(RecentChapter {
             chapter_id: row.get(0)?,
             chapter_number: row.get(1)?,
@@ -1898,7 +2066,8 @@ pub fn find_user_by_id(conn: &Connection, id: i64) -> Result<User, Error> {
 /// Find a user by email. `NotFound` when missing.
 pub fn find_user_by_email(conn: &Connection, email: &str) -> Result<User, Error> {
     conn.query_row(
-        "SELECT id, name, email, password_hash, role, locale, created_at, banned_at FROM users WHERE email = ?1",
+        "SELECT id, name, email, password_hash, role, locale, created_at, banned_at FROM users WHERE email = ?1 COLLATE NOCASE
+         ORDER BY email = ?1 DESC LIMIT 1",
         rusqlite::params![email],
         map_user_row,
     )
@@ -2189,29 +2358,41 @@ pub fn library_updates(
     limit: i64,
 ) -> Result<Vec<RecentChapter>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.number, c.title, c.url, c.created_at,
-                m.id, m.series_id, s.title, COALESCE(s.cover_override, m.cover_url)
-         FROM chapters c
-         JOIN manga m ON m.id = c.manga_id
-         JOIN series s ON s.id = m.series_id
-         JOIN bookmarks b ON b.series_id = s.id AND b.user_id = ?1
-         WHERE s.hidden_at IS NULL AND b.shelf != 'dropped'
-         ORDER BY c.created_at DESC, c.id DESC
+        "WITH ranked AS (
+             SELECT c.id, c.number, c.title, c.url, c.created_at,
+                    m.id AS manga_id, m.series_id, s.title AS series_title,
+                    COALESCE(s.cover_override, m.cover_url) AS cover_url,
+                    ROW_NUMBER() OVER (PARTITION BY m.series_id
+                                       ORDER BY c.created_at DESC, c.number DESC) AS rn
+             FROM chapters c
+             JOIN manga m ON m.id = c.manga_id
+             JOIN series s ON s.id = m.series_id
+             JOIN bookmarks b ON b.series_id = s.id AND b.user_id = ?1
+             WHERE s.hidden_at IS NULL AND b.shelf != 'dropped'
+         )
+         SELECT id, number, title, url, created_at,
+                manga_id, series_id, series_title, cover_url
+         FROM ranked
+         WHERE rn <= ?3
+         ORDER BY created_at DESC, series_id DESC, number DESC
          LIMIT ?2",
     )?;
-    let rows = stmt.query_map(rusqlite::params![user_id, limit], |row| {
-        Ok(RecentChapter {
-            chapter_id: row.get(0)?,
-            chapter_number: row.get(1)?,
-            chapter_title: row.get(2)?,
-            chapter_url: row.get(3)?,
-            created_at: row.get(4)?,
-            manga_id: row.get(5)?,
-            series_id: row.get(6)?,
-            series_title: row.get(7)?,
-            cover_url: row.get(8)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        rusqlite::params![user_id, limit, MAX_CHAPTERS_PER_SERIES],
+        |row| {
+            Ok(RecentChapter {
+                chapter_id: row.get(0)?,
+                chapter_number: row.get(1)?,
+                chapter_title: row.get(2)?,
+                chapter_url: row.get(3)?,
+                created_at: row.get(4)?,
+                manga_id: row.get(5)?,
+                series_id: row.get(6)?,
+                series_title: row.get(7)?,
+                cover_url: row.get(8)?,
+            })
+        },
+    )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Error::from)
 }
@@ -2239,14 +2420,17 @@ pub fn upsert_progress(conn: &Connection, p: &Progress) -> Result<(), Error> {
     Ok(())
 }
 
-/// List a user's progress rows for chapters in a series.
+/// List a user's progress rows for chapters in a series, with each
+/// chapter's number joined in. A series can have several sources (several
+/// `manga` rows), so the same chapter number exists under different
+/// chapter ids; callers match progress by number across sources.
 pub fn list_progress_by_series(
     conn: &Connection,
     user_id: i64,
     series_id: i64,
-) -> Result<Vec<Progress>, Error> {
+) -> Result<Vec<ProgressEntry>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT p.user_id, p.chapter_id, p.page, p.status, p.updated_at
+        "SELECT p.user_id, p.chapter_id, p.page, p.status, p.updated_at, c.number
          FROM progress p
          JOIN chapters c ON c.id = p.chapter_id
          JOIN manga m ON m.id = c.manga_id
@@ -2254,12 +2438,13 @@ pub fn list_progress_by_series(
          ORDER BY p.chapter_id",
     )?;
     let rows = stmt.query_map(rusqlite::params![user_id, series_id], |row| {
-        Ok(Progress {
+        Ok(ProgressEntry {
             user_id: row.get(0)?,
             chapter_id: row.get(1)?,
             page: row.get(2)?,
             status: row.get(3)?,
             updated_at: row.get(4)?,
+            number: row.get(5)?,
         })
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -2563,6 +2748,150 @@ mod tests {
             assert_eq!(seen, expected, "{sort:?}");
         }
         assert!(browse_series(&conn, BrowseSort::Title, Some("garbage"), 2).is_ok());
+    }
+
+    #[test]
+    fn search_ignores_source_templates_in_descriptions() {
+        let conn = mem();
+        seed_series(&conn, "Alpha", &[("a", None, &[1.0])]);
+        seed_series(&conn, "Beta", &[("b", None, &[1.0])]);
+        let describe = |source: &str, text: &str| {
+            conn.execute(
+                "UPDATE manga SET description = ?2 WHERE source = ?1",
+                [source, text],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            describe(
+                "a",
+                "Alpha chapters for free, don't miss out the latest updates."
+            ),
+            1
+        );
+        assert_eq!(describe("b", "A knight sets the dragon free."), 1);
+        rebuild_search_index(&conn).unwrap();
+        let hits = search_series_cards(&conn, "free", 10).unwrap();
+        assert_eq!(
+            hits.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+            ["Beta"]
+        );
+    }
+
+    #[test]
+    fn find_user_by_email_ignores_case() {
+        let conn = mem();
+        let id = create_user(&conn, &new_user("reader@x.io", Role::Member)).unwrap();
+        assert_eq!(find_user_by_email(&conn, "Reader@X.io").unwrap().id, id);
+    }
+
+    #[test]
+    fn search_paging_no_overlap_across_sorts() {
+        let conn = mem();
+        for i in 0..10 {
+            seed_series(&conn, &format!("Series {i:02}"), &[("a", None, &[1.0])]);
+        }
+        rebuild_search_index(&conn).unwrap();
+        // Distinct update times for "updated" sort
+        conn.execute(
+            "UPDATE chapters SET created_at = datetime('2026-01-01', '+' || id || ' minutes')",
+            [],
+        )
+        .unwrap();
+
+        for sort in [
+            SearchSort::Relevance,
+            SearchSort::Updated,
+            SearchSort::Added,
+            SearchSort::Title,
+        ] {
+            let mut seen = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let page =
+                    search_series_cards_paged(&conn, "series", sort, after.as_deref(), 3).unwrap();
+                seen.extend(page.cards.iter().map(|c| c.id));
+                match page.next {
+                    Some(n) => after = Some(n),
+                    None => break,
+                }
+            }
+            assert_eq!(seen.len(), 10, "all results seen for {sort:?}");
+            // No duplicates
+            let unique: std::collections::HashSet<_> = seen.iter().collect();
+            assert_eq!(unique.len(), 10, "no overlap for {sort:?}");
+        }
+    }
+
+    #[test]
+    fn search_paging_total_and_fallback_consistency() {
+        let conn = mem();
+        for i in 0..5 {
+            seed_series(&conn, &format!("Alpha {i}"), &[("a", None, &[1.0])]);
+        }
+        rebuild_search_index(&conn).unwrap();
+
+        // FTS path: total is correct, page past end is empty (no fallback switch)
+        let page1 =
+            search_series_cards_paged(&conn, "alpha", SearchSort::Relevance, None, 2).unwrap();
+        assert_eq!(page1.total, 5);
+        assert!(page1.next.is_some());
+        let page3 =
+            search_series_cards_paged(&conn, "alpha", SearchSort::Relevance, Some("4"), 2).unwrap();
+        assert_eq!(page3.cards.len(), 1, "last page has 1 result");
+        assert!(page3.next.is_none());
+        // Page past the end: empty, not fallback
+        let page4 =
+            search_series_cards_paged(&conn, "alpha", SearchSort::Relevance, Some("6"), 2).unwrap();
+        assert!(page4.cards.is_empty(), "page past end is empty");
+        assert_eq!(page4.total, 5);
+
+        // Fallback path: short query, total is correct
+        let page = search_series_cards_paged(&conn, "alp", SearchSort::Relevance, None, 2).unwrap();
+        assert_eq!(page.total, 5, "fallback total");
+    }
+
+    #[test]
+    fn progress_includes_chapter_number_across_sources() {
+        let conn = mem();
+        // One series with two sources, each with chapter 1
+        let sid = insert_series(&conn, "Multi").unwrap();
+        for source in ["src_a", "src_b"] {
+            conn.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES (?1, ?1, 'Multi', 'u', ?2)",
+                rusqlite::params![source, sid],
+            )
+            .unwrap();
+            let mid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1.0, 'u')",
+                [mid],
+            )
+            .unwrap();
+        }
+        let u = create_user(&conn, &new_user("u@x.io", Role::Member)).unwrap();
+        // Progress on the chapter from source A
+        let chapter_a: i64 = conn
+            .query_row(
+                "SELECT c.id FROM chapters c JOIN manga m ON m.id = c.manga_id
+                 WHERE m.series_id = ?1 AND m.source = 'src_a'",
+                [sid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO progress (user_id, chapter_id, page, status, updated_at)
+             VALUES (?1, ?2, 5, 'started', '2026-01-01 00:00:00')",
+            rusqlite::params![u, chapter_a],
+        )
+        .unwrap();
+
+        let rows = list_progress_by_series(&conn, u, sid).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].chapter_id, chapter_a);
+        assert_eq!(rows[0].number, 1.0, "chapter number is included");
+        assert_eq!(rows[0].page, 5);
     }
 
     fn new_user(email: &str, role: Role) -> NewUser {
@@ -3140,6 +3469,51 @@ mod tests {
         set_shelf(&conn, u, dropped, Shelf::Dropped).unwrap();
         let ups = library_updates(&conn, u, 10).unwrap();
         assert_eq!(ups.iter().map(|c| c.series_id).collect::<Vec<_>>(), [kept]);
+    }
+
+    #[test]
+    fn list_recent_chapters_caps_at_four_per_series() {
+        let conn = mem();
+        // Series A: 8 chapters, Series B: 1 chapter.
+        // Inserted newest first, as scrapers do.
+        let chapters_a: Vec<f64> = (1..=8).rev().map(|n| n as f64).collect();
+        let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
+        let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
+        let rows = list_recent_chapters(&conn, 100).unwrap();
+        let count_a = rows.iter().filter(|r| r.series_id == a).count();
+        let count_b = rows.iter().filter(|r| r.series_id == b).count();
+        assert_eq!(count_a, 4, "series A is capped at 4 chapters");
+        assert_eq!(count_b, 1, "series B still appears");
+        // Newest first: the 4 kept from A are chapters 8,7,6,5.
+        let nums_a: Vec<f64> = rows
+            .iter()
+            .filter(|r| r.series_id == a)
+            .map(|r| r.chapter_number)
+            .collect();
+        assert_eq!(nums_a, [8.0, 7.0, 6.0, 5.0]);
+    }
+
+    #[test]
+    fn library_updates_caps_at_four_per_series() {
+        let conn = mem();
+        let u = create_user(&conn, &new_user("u@x.io", Role::Member)).unwrap();
+        // Inserted newest first, as scrapers do.
+        let chapters_a: Vec<f64> = (1..=8).rev().map(|n| n as f64).collect();
+        let a = seed_series(&conn, "A", &[("a", None, &chapters_a)]);
+        let b = seed_series(&conn, "B", &[("a", None, &[1.0])]);
+        set_shelf(&conn, u, a, Shelf::Reading).unwrap();
+        set_shelf(&conn, u, b, Shelf::Reading).unwrap();
+        let rows = library_updates(&conn, u, 100).unwrap();
+        let count_a = rows.iter().filter(|r| r.series_id == a).count();
+        let count_b = rows.iter().filter(|r| r.series_id == b).count();
+        assert_eq!(count_a, 4, "series A is capped at 4 chapters");
+        assert_eq!(count_b, 1, "series B still appears");
+        let nums_a: Vec<f64> = rows
+            .iter()
+            .filter(|r| r.series_id == a)
+            .map(|r| r.chapter_number)
+            .collect();
+        assert_eq!(nums_a, [8.0, 7.0, 6.0, 5.0]);
     }
 
     #[test]

@@ -19,13 +19,14 @@ const links = siteConfig.navLinks;
 
 const navLabel = (key: string) =>
   key === 'series' ? t.nav.browse : key === 'library' ? t.nav.library : key;
+const loginHref = Astro.url.pathname === '/login' ? '/login' : `/login?next=${encodeURIComponent(Astro.url.pathname)}`;
 ---
 
 <header class="sticky top-0 z-40 border-b border-white/[0.06] bg-obsidian/85 backdrop-blur-xl">
   <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
     <!-- Brand + Desktop Nav -->
     <div class="flex items-center gap-5 lg:gap-7">
-      <a href="/" class="group flex items-center gap-2.5 focus:outline-none">
+      <a href="/" class="group flex items-center gap-2.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
         {siteConfig.logoUrl ? (
           <img src={siteConfig.logoUrl} alt="" class="h-7 w-7 rounded-lg object-contain" />
         ) : (
@@ -43,7 +44,7 @@ const navLabel = (key: string) =>
         </span>
       </a>
 
-      <nav class="hidden md:flex items-center gap-0.5" aria-label="Primary">
+      <nav class="hidden md:flex items-center gap-0.5" aria-label={t.ui.navMain}>
         {links.map((link) => {
           const active = activeNav === link.key;
           return (
@@ -51,7 +52,7 @@ const navLabel = (key: string) =>
               href={link.href}
               aria-current={active ? 'page' : undefined}
               class:list={[
-                'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent',
                 active
                   ? 'bg-accent-soft text-accent'
                   : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100',
@@ -66,7 +67,7 @@ const navLabel = (key: string) =>
             href="/mod/reports"
             aria-current={activeNav === 'moderation' ? 'page' : undefined}
             class:list={[
-              'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+              'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent',
               activeNav === 'moderation'
                 ? 'bg-accent-soft text-accent'
                 : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100',
@@ -80,7 +81,7 @@ const navLabel = (key: string) =>
             href="/admin"
             aria-current={activeNav === 'admin' ? 'page' : undefined}
             class:list={[
-              'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+              'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent',
               activeNav === 'admin'
                 ? 'bg-accent-soft text-accent'
                 : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100',
@@ -103,7 +104,7 @@ const navLabel = (key: string) =>
           class="relative hidden sm:flex items-center"
         >
           <svg
-            class="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500"
+            class="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-zinc-400"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -120,18 +121,24 @@ const navLabel = (key: string) =>
             autocomplete="off"
             placeholder={t.nav.searchPlaceholder}
             aria-label={t.nav.searchAria}
-            class="w-40 lg:w-56 rounded-lg border border-white/[0.08] bg-surface py-1.5 pl-8 pr-8 text-sm text-zinc-100 placeholder:text-zinc-400 transition-all focus:w-52 lg:focus:w-64 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            role="combobox"
+            aria-expanded="false"
+            aria-controls="nav-search-results"
+            aria-autocomplete="list"
+            class="w-40 lg:w-56 rounded-lg border border-white/[0.08] bg-surface py-1.5 ps-8 pe-8 text-sm text-zinc-100 placeholder:text-zinc-400 transition-all focus:w-52 lg:focus:w-64 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
           />
           {siteConfig.features.searchShortcut && (
             <kbd
-              class="pointer-events-none absolute right-2 hidden lg:inline-flex h-4.5 items-center rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-[10px] font-medium text-zinc-400"
+              class="pointer-events-none absolute end-2 hidden lg:inline-flex h-4.5 items-center rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-[10px] font-medium text-zinc-400"
             >
               /
             </kbd>
           )}
           <div
             id="nav-search-results"
-            class="absolute right-0 top-full z-50 mt-2 hidden w-80 overflow-hidden rounded-xl border border-white/10 bg-obsidian/95 shadow-2xl shadow-black/70 backdrop-blur-xl"
+            role="listbox"
+            aria-label={t.nav.searchAria}
+            class="absolute end-0 top-full z-50 mt-2 hidden w-80 divide-y divide-white/[0.05] overflow-hidden rounded-xl border border-white/10 bg-obsidian/95 shadow-2xl shadow-black/70 backdrop-blur-xl"
           />
         </form>
       )}
@@ -140,7 +147,7 @@ const navLabel = (key: string) =>
         <div class="hidden md:flex items-center gap-2">
           <a
             href="/settings"
-            class="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-surface px-2.5 py-1 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-surface-elevated"
+            class="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-surface px-2.5 py-1 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-surface-elevated focus-visible:ring-2 focus-visible:ring-accent"
           >
             <span class="flex h-5 w-5 items-center justify-center rounded-full bg-accent-soft font-display text-[10px] font-bold text-accent">
               {user.name.slice(0, 1).toUpperCase()}
@@ -150,7 +157,7 @@ const navLabel = (key: string) =>
           <button
             id="nav-logout-btn"
             type="button"
-            class="rounded-lg px-2.5 py-1 text-sm font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer"
+            class="rounded-lg px-2.5 py-1 text-sm font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signOut}
           </button>
@@ -160,7 +167,7 @@ const navLabel = (key: string) =>
           <a
             href="/settings"
             aria-label={t.nav.settings}
-            class="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-400 transition hover:border-white/20 hover:text-white"
+            class="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-400 transition hover:border-white/20 hover:text-white focus-visible:ring-2 focus-visible:ring-accent"
           >
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.24-.455.594-.493.973a7.513 7.513 0 0 1 0 1.498c.038.38.2.732.493.973l1.003.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.37.49l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.454-.593.492-.973a7.513 7.513 0 0 1 0-1.498c-.038-.38-.2-.732-.493-.973l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.49l1.217.456c.355.133.75.072 1.076-.124.072-.044.146-.087.22-.128.331-.183.581-.495.644-.869l.213-1.281Z" />
@@ -168,8 +175,8 @@ const navLabel = (key: string) =>
             </svg>
           </a>
           <a
-            href="/login"
-            class="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-semibold text-accent-fg shadow-md transition hover:bg-accent-hover active:scale-[0.98]"
+            href={loginHref}
+            class="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-semibold text-accent-fg shadow-md transition hover:bg-accent-hover active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
           </a>
@@ -182,7 +189,8 @@ const navLabel = (key: string) =>
         type="button"
         aria-label={t.nav.toggleNav}
         aria-expanded="false"
-        class="inline-flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-300 transition hover:bg-surface-elevated hover:text-white"
+        aria-controls="mobile-menu-panel"
+        class="inline-flex md:hidden h-11 w-11 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-300 transition hover:bg-surface-elevated hover:text-white focus-visible:ring-2 focus-visible:ring-accent"
       >
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M4 7h16M4 12h16M4 17h16" />
@@ -207,14 +215,14 @@ const navLabel = (key: string) =>
         />
       </form>
     )}
-    <nav class="flex flex-col gap-1" aria-label="Mobile navigation">
+    <nav class="flex flex-col gap-1" aria-label={t.ui.navMobile}>
       {links.map((link) => {
         const active = activeNav === link.key;
         return (
           <a
             href={link.href}
             class:list={[
-              'rounded-xl px-3.5 py-2.5 text-sm font-medium',
+              'rounded-xl px-3.5 py-2.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent',
               active ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white',
             ]}
           >
@@ -226,7 +234,7 @@ const navLabel = (key: string) =>
         <a
           href="/mod/reports"
           class:list={[
-            'rounded-xl px-3.5 py-2.5 text-sm font-medium',
+            'rounded-xl px-3.5 py-2.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent',
             activeNav === 'moderation' ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white',
           ]}
         >
@@ -237,7 +245,7 @@ const navLabel = (key: string) =>
         <a
           href="/admin"
           class:list={[
-            'rounded-xl px-3.5 py-2.5 text-sm font-medium',
+            'rounded-xl px-3.5 py-2.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent',
             activeNav === 'admin' ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white',
           ]}
         >
@@ -247,25 +255,25 @@ const navLabel = (key: string) =>
       <div class="my-2 border-t border-white/[0.06]" />
       {user ? (
         <>
-          <a href="/settings" class="rounded-xl px-3.5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/[0.04]">
+          <a href="/settings" class="rounded-xl px-3.5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-accent">
             {t.nav.settings} ({user.name})
           </a>
           <button
             type="button"
             data-logout-trigger
-            class="rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-accent hover:bg-accent-soft"
+            class="rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-accent hover:bg-accent-soft focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signOut}
           </button>
         </>
       ) : (
         <>
-          <a href="/settings" class="rounded-xl px-3.5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/[0.04]">
+          <a href="/settings" class="rounded-xl px-3.5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-accent">
             {t.nav.settings}
           </a>
           <a
-            href="/login"
-            class="rounded-xl bg-accent px-3.5 py-2.5 text-center text-sm font-semibold text-accent-fg hover:bg-accent-hover"
+            href={loginHref}
+            class="rounded-xl bg-accent px-3.5 py-2.5 text-center text-sm font-semibold text-accent-fg hover:bg-accent-hover focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
           </a>
@@ -276,12 +284,33 @@ const navLabel = (key: string) =>
 </header>
 
 <script>
+  import { ui } from '../lib/ui';
+  import { escapeHtml } from '../lib/card';
+  import { chapterCountLabel } from '../lib/time';
+
   const menuBtn = document.getElementById('mobile-menu-btn');
   const menuPanel = document.getElementById('mobile-menu-panel');
   if (menuBtn && menuPanel) {
-    menuBtn.addEventListener('click', () => {
-      const open = menuPanel.classList.toggle('hidden') === false;
+    const setMenu = (open: boolean) => {
+      menuPanel.classList.toggle('hidden', !open);
       menuBtn.setAttribute('aria-expanded', String(open));
+    };
+    menuBtn.addEventListener('click', () => setMenu(menuPanel.classList.contains('hidden')));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !menuPanel.classList.contains('hidden')) {
+        setMenu(false);
+        menuBtn.focus();
+      }
+    });
+    document.addEventListener('click', (event) => {
+      const target = event.target as Node;
+      if (
+        !menuPanel.classList.contains('hidden') &&
+        !menuPanel.contains(target) &&
+        !menuBtn.contains(target)
+      ) {
+        setMenu(false);
+      }
     });
   }
 
@@ -300,19 +329,38 @@ const navLabel = (key: string) =>
   const navSearchInput = document.getElementById('nav-search-input') as HTMLInputElement | null;
   const navSearchResults = document.getElementById('nav-search-results');
 
-  function esc(str: string): string {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
   if (navSearchForm && navSearchInput && navSearchResults) {
     let navTimer: number | null = null;
     let navCtrl: AbortController | null = null;
+    let activeIndex = -1;
 
-    const closeDropdown = () => navSearchResults.classList.add('hidden');
+    const getOptions = () =>
+      Array.from(
+        navSearchResults.querySelectorAll<HTMLElement>('[role="option"]:not([aria-disabled="true"])'),
+      );
+
+    const setActive = (index: number) => {
+      const options = getOptions();
+      activeIndex = index;
+      options.forEach((option, i) => {
+        const active = i === index;
+        option.setAttribute('aria-selected', String(active));
+        option.classList.toggle('bg-white/[0.08]', active);
+      });
+      const current = options[index];
+      if (current) {
+        navSearchInput.setAttribute('aria-activedescendant', current.id);
+        current.scrollIntoView({ block: 'nearest' });
+      } else {
+        navSearchInput.removeAttribute('aria-activedescendant');
+      }
+    };
+
+    const closeDropdown = () => {
+      navSearchResults.classList.add('hidden');
+      navSearchInput.setAttribute('aria-expanded', 'false');
+      setActive(-1);
+    };
 
     navSearchInput.addEventListener('input', () => {
       const q = navSearchInput.value.trim();
@@ -331,33 +379,35 @@ const navLabel = (key: string) =>
           const data = await res.json();
           const cards = (Array.isArray(data.cards) ? data.cards : []).slice(0, 6);
           if (cards.length === 0) {
-            navSearchResults.innerHTML = `<p class="px-4 py-3 text-xs text-zinc-400">No matches for "${esc(q)}"</p>`;
+            navSearchResults.innerHTML = `<p role="option" aria-selected="false" aria-disabled="true" class="px-4 py-3 text-xs text-zinc-400">${escapeHtml(ui.noMatches)}: "${escapeHtml(q)}"</p>`;
           } else {
             const rows = cards
               .map(
-                (s: { id: number; title: string; cover_url: string | null; chapter_count: number }) => `
-                  <a href="/series/${s.id}" class="flex items-center gap-3 px-3 py-2 transition hover:bg-white/[0.06]">
+                (s: { id: number; title: string; cover_url: string | null; chapter_count: number }, i: number) => `
+                  <a href="/series/${s.id}" role="option" id="nav-search-option-${i}" aria-selected="false" class="flex items-center gap-3 px-3 py-2 transition hover:bg-white/[0.06]">
                     ${
                       s.cover_url
-                        ? `<img src="${esc(s.cover_url)}" alt="" loading="lazy" class="h-11 w-8 shrink-0 rounded object-cover bg-surface" />`
-                        : `<span class="flex h-11 w-8 shrink-0 items-center justify-center rounded bg-surface-elevated text-[10px] font-bold text-zinc-400">${esc(s.title.slice(0, 2).toUpperCase())}</span>`
+                        ? `<img src="${escapeHtml(s.cover_url)}" alt="" loading="lazy" class="h-11 w-8 shrink-0 rounded object-cover bg-surface" />`
+                        : `<span class="flex h-11 w-8 shrink-0 items-center justify-center rounded bg-surface-elevated text-[10px] font-bold text-zinc-400">${escapeHtml(s.title.slice(0, 2).toUpperCase())}</span>`
                     }
                     <div class="min-w-0 flex-1">
-                      <p class="truncate text-sm font-medium text-zinc-100">${esc(s.title)}</p>
-                      <p class="text-[11px] text-zinc-400 tabular-nums">${s.chapter_count} ${s.chapter_count === 1 ? 'Ch.' : 'Chs.'}</p>
+                      <p class="truncate text-sm font-medium text-zinc-100">${escapeHtml(s.title)}</p>
+                      <p class="text-[11px] text-zinc-400 tabular-nums">${escapeHtml(chapterCountLabel(s.chapter_count))}</p>
                     </div>
                   </a>
                 `,
               )
               .join('');
             navSearchResults.innerHTML = `
-              <div class="divide-y divide-white/[0.05]">${rows}</div>
-              <a href="/series?q=${encodeURIComponent(q)}" class="block border-t border-white/[0.06] bg-surface/60 px-3 py-2 text-center text-xs font-semibold text-accent hover:bg-surface">
-                View all results &rarr;
+              ${rows}
+              <a href="/series?q=${encodeURIComponent(q)}" role="option" id="nav-search-option-${cards.length}" aria-selected="false" class="block bg-surface/60 px-3 py-2 text-center text-xs font-semibold text-accent hover:bg-surface">
+                ${escapeHtml(ui.viewAllResults)} <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
               </a>
             `;
           }
+          setActive(-1);
           navSearchResults.classList.remove('hidden');
+          navSearchInput.setAttribute('aria-expanded', 'true');
         } catch (err) {
           if ((err as DOMException)?.name === 'AbortError') return;
         }
@@ -365,7 +415,30 @@ const navLabel = (key: string) =>
     });
 
     navSearchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeDropdown();
+      const isOpen = !navSearchResults.classList.contains('hidden');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!isOpen) return;
+        const options = getOptions();
+        if (options.length === 0) return;
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const next =
+          activeIndex === -1
+            ? delta === 1
+              ? 0
+              : options.length - 1
+            : (activeIndex + delta + options.length) % options.length;
+        setActive(next);
+      } else if (e.key === 'Enter') {
+        const options = getOptions();
+        if (isOpen && activeIndex >= 0 && options[activeIndex]) {
+          e.preventDefault();
+          (options[activeIndex] as HTMLAnchorElement).click();
+        }
+        // With no active option the form submits as before.
+      } else if (e.key === 'Escape') {
+        closeDropdown();
+      }
     });
 
     document.addEventListener('click', (e) => {

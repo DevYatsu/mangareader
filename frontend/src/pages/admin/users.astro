@@ -2,10 +2,14 @@
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { apiFetch, fetchMeta } from '../../lib/api';
 import { formatAbsoluteDate, relativeTime } from '../../lib/time';
+import { getMessages, resolveLocale } from '../../i18n';
 
 const meta = await fetchMeta(Astro.request);
-if (!meta.user) return Astro.redirect('/login');
+if (!meta.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
 if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+const locale = resolveLocale(Astro.request, meta.user.locale);
+const t = getMessages(locale);
 
 interface AdminUser {
   id: number;
@@ -21,31 +25,39 @@ const users = res.data?.users ?? [];
 const selfId = res.data?.self_id ?? meta.user.id;
 ---
 
-<AdminLayout title="Users" meta={meta} activeTab="users">
-  <div class="space-y-4">
+<AdminLayout title={t.admin.users} meta={meta} activeTab="users">
+  <div
+    class="space-y-4"
+    data-role-updated={t.adminSite.usRoleUpdated}
+    data-role-failed={t.adminSite.usRoleFailed}
+    data-user-banned={t.adminSite.usUserBanned}
+    data-user-unbanned={t.adminSite.usUserUnbanned}
+    data-ban-failed={t.adminSite.usBanFailed}
+    data-unreachable={t.auth.serverUnreachable}
+  >
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <p class="max-w-2xl text-xs leading-relaxed text-zinc-500">
-        Members have standard access, moderators can review reports, and admins can manage the whole site.
+        {t.adminSite.usIntro}
       </p>
       <span class="w-fit shrink-0 rounded-full bg-surface-elevated px-2.5 py-1 text-xs font-medium text-zinc-300 tabular-nums">
-        {users.length} users
+        {(users.length === 1 ? t.adminSite.usCountOne : t.adminSite.usCountOther).replace('{n}', String(users.length))}
       </span>
     </div>
 
     {users.length === 0 ? (
       <div class="rounded-xl border border-dashed border-white/10 bg-surface p-10 text-center text-sm text-zinc-400">
-        No users found.
+        {t.adminSite.usEmpty}
       </div>
     ) : (
-      <div class="overflow-x-auto rounded-xl border border-white/[0.08] bg-surface">
+      <div class="relative overflow-x-auto rounded-xl border border-white/[0.08] bg-surface">
         <table class="min-w-full divide-y divide-white/[0.06] text-sm">
           <thead>
             <tr class="text-left text-xs text-zinc-500">
-              <th class="px-4 py-3 font-medium">User</th>
-              <th class="px-4 py-3 font-medium">Role</th>
-              <th class="px-4 py-3 font-medium">Status</th>
-              <th class="px-4 py-3 font-medium">Joined</th>
-              <th class="px-4 py-3 font-medium"><span class="sr-only">Actions</span></th>
+              <th class="px-4 py-3 font-medium">{t.adminSite.usColUser}</th>
+              <th class="px-4 py-3 font-medium">{t.adminSite.usColRole}</th>
+              <th class="px-4 py-3 font-medium">{t.adminSite.usColStatus}</th>
+              <th class="px-4 py-3 font-medium">{t.adminSite.usColJoined}</th>
+              <th class="px-4 py-3 font-medium"><span class="sr-only">{t.adminSite.usColActions}</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-white/[0.06]">
@@ -54,10 +66,10 @@ const selfId = res.data?.self_id ?? meta.user.id;
                 <td class="px-4 py-3">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-medium text-white">{u.name}</span>
-                    {u.id === selfId && <span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">You</span>}
+                    {u.id === selfId && <span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">{t.adminSite.usYou}</span>}
                   </div>
                   <p class="mt-0.5 break-all text-xs text-zinc-500">
-                    {u.email} · User <span class="tabular-nums">#{u.id}</span>
+                    {u.email} · {t.adminSite.usColUser} <span class="tabular-nums">#{u.id}</span>
                   </p>
                 </td>
                 <td class="px-4 py-3">
@@ -67,27 +79,27 @@ const selfId = res.data?.self_id ?? meta.user.id;
                     data-current-role={u.role}
                     data-self={u.id === selfId ? '1' : '0'}
                     disabled={u.id === selfId}
-                    aria-label={`Role for ${u.name}`}
+                    aria-label={t.adminSite.usRoleAria.replace('{name}', u.name)}
                     class="rounded-lg border border-white/10 bg-obsidian px-2.5 py-1.5 text-xs font-medium text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <option value="member" selected={u.role === 'member'}>Member</option>
-                    <option value="moderator" selected={u.role === 'moderator'}>Moderator</option>
-                    <option value="admin" selected={u.role === 'admin'}>Admin</option>
+                    <option value="member" selected={u.role === 'member'}>{t.adminSite.usRoleMember}</option>
+                    <option value="moderator" selected={u.role === 'moderator'}>{t.adminSite.usRoleModerator}</option>
+                    <option value="admin" selected={u.role === 'admin'}>{t.adminSite.usRoleAdmin}</option>
                   </select>
                   {u.id === selfId && (
-                    <p class="mt-1.5 text-xs text-zinc-500">You cannot change your own role.</p>
+                    <p class="mt-1.5 text-xs text-zinc-500">{t.adminSite.usCantChangeOwn}</p>
                   )}
                 </td>
                 <td class="px-4 py-3">
                   {u.banned ? (
-                    <span class="rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-300">Banned</span>
+                    <span class="rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-300">{t.adminSite.usBanned}</span>
                   ) : (
-                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">Active</span>
+                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">{t.adminSite.usActive}</span>
                   )}
                 </td>
                 <td class="px-4 py-3 text-xs text-zinc-400">
-                  <time datetime={u.created_at} title={formatAbsoluteDate(u.created_at)}>
-                    {relativeTime(u.created_at)}
+                  <time datetime={u.created_at} title={formatAbsoluteDate(u.created_at, locale)}>
+                    {relativeTime(u.created_at, locale)}
                   </time>
                 </td>
                 <td class="px-4 py-3 text-right">
@@ -103,7 +115,7 @@ const selfId = res.data?.self_id ?? meta.user.id;
                           : 'border-red-500/30 text-red-300 hover:bg-red-500/10',
                       ]}
                     >
-                      {u.banned ? 'Unban' : 'Ban'}
+                      {u.banned ? t.adminSite.usUnban : t.adminSite.usBan}
                     </button>
                   )}
                 </td>
@@ -118,6 +130,15 @@ const selfId = res.data?.self_id ?? meta.user.id;
 
 <script>
   const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
+  const stringsRoot = document.querySelector<HTMLElement>('[data-role-updated]');
+  const strings = {
+    roleUpdated: stringsRoot?.dataset.roleUpdated ?? '',
+    roleFailed: stringsRoot?.dataset.roleFailed ?? '',
+    userBanned: stringsRoot?.dataset.userBanned ?? '',
+    userUnbanned: stringsRoot?.dataset.userUnbanned ?? '',
+    banFailed: stringsRoot?.dataset.banFailed ?? '',
+    unreachable: stringsRoot?.dataset.unreachable ?? '',
+  };
 
   document.querySelectorAll<HTMLSelectElement>('[data-role-user]').forEach((sel) => {
     sel.addEventListener('change', async () => {
@@ -133,14 +154,14 @@ const selfId = res.data?.self_id ?? meta.user.id;
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
           sel.dataset.currentRole = sel.value;
-          toast('Role updated', 'success');
+          toast(strings.roleUpdated, 'success');
         } else {
           sel.value = previous;
-          toast(data.error || 'Failed to update role', 'error');
+          toast(data.error || strings.roleFailed, 'error');
         }
       } catch {
         sel.value = previous;
-        toast('Could not reach the server', 'error');
+        toast(strings.unreachable, 'error');
       } finally {
         sel.disabled = isSelf;
       }
@@ -159,13 +180,13 @@ const selfId = res.data?.self_id ?? meta.user.id;
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          toast(banned ? 'User banned' : 'User unbanned', 'success');
+          toast(banned ? strings.userBanned : strings.userUnbanned, 'success');
           window.setTimeout(() => location.reload(), 400);
         } else {
-          toast(data.error || 'Failed to update ban status', 'error');
+          toast(data.error || strings.banFailed, 'error');
         }
       } catch {
-        toast('Could not reach the server', 'error');
+        toast(strings.unreachable, 'error');
       } finally {
         btn.disabled = false;
       }

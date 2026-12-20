@@ -58,6 +58,26 @@ pub struct ProgressSeriesItem {
 pub struct ProgressQuery {
     /// Comma-separated series IDs.
     pub ids: String,
+    /// Optional comma-separated chapter IDs, parallel to `ids` by position.
+    /// When present, each series resumes at the chapter at the same position
+    /// if that chapter belongs to any manga entry of the series.
+    pub chapters: Option<String>,
+}
+
+/// Parse `ids` and optional `chapters` into aligned `(series_id, chapter_id)`
+/// pairs. Invalid series IDs are dropped, but their raw position is preserved
+/// for pairing: `chapters` entry *i* pairs with the *i*-th raw `ids` entry,
+/// even if that entry was not a valid number.
+fn parse_ids_and_chapters(ids: &str, chapters: Option<&str>) -> Vec<(i64, Option<i64>)> {
+    let raw_ids: Vec<Option<i64>> = ids.split(',').map(|s| s.trim().parse().ok()).collect();
+    let raw_chapters: Vec<Option<i64>> = chapters
+        .map(|c| c.split(',').map(|s| s.trim().parse().ok()).collect())
+        .unwrap_or_default();
+    raw_ids
+        .into_iter()
+        .enumerate()
+        .filter_map(|(pos, id)| id.map(|id| (id, raw_chapters.get(pos).copied().flatten())))
+        .collect()
 }
 
 /// `GET /api/sync-status` — return current sync state and drain any stored error.
@@ -124,24 +144,26 @@ pub async fn sync_manga(
 /// Given a comma-separated list of series IDs, returns the series title,
 /// cover image, and first chapter info for each. The frontend uses this
 /// to build the "Continue Reading" row on the home page.
+///
+/// An optional `chapters` parameter (comma-separated chapter IDs parallel to
+/// `ids` by position) lets signed-out visitors resume at a specific chapter:
+/// when the chapter at the same position exists in any manga entry of that
+/// series, it is returned with that manga's id; otherwise the first chapter
+/// of the primary entry is used as before.
 pub async fn progress_series(
     State(state): State<Arc<AppState>>,
     query: Query<ProgressQuery>,
 ) -> Json<Vec<ProgressSeriesItem>> {
-    let ids: Vec<i64> = query
-        .ids
-        .split(',')
-        .filter_map(|s| s.trim().parse().ok())
-        .collect();
+    let pairs = parse_ids_and_chapters(&query.ids, query.chapters.as_deref());
 
-    if ids.is_empty() {
+    if pairs.is_empty() {
         return Json(vec![]);
     }
 
     let db = state.db.lock().await;
     let mut results = Vec::new();
 
-    for series_id in ids {
+    for (series_id, chapter_id) in pairs {
         let Ok(series) = mangaread_core::db::get_series_by_id(&db, series_id) else {
             continue;
         };
@@ -150,32 +172,231 @@ pub async fn progress_series(
         }
         let manga_entries =
             mangaread_core::db::list_manga_by_series(&db, series_id).unwrap_or_default();
-        let primary = mangaread_core::service::series::pick_primary(&manga_entries, &db)
-            .or_else(|| manga_entries.first());
 
-        let Some(m) = primary else {
-            continue;
+        // If a chapter id was provided for this position, look for it in any
+        // manga entry of this series.
+        let mut found: Option<(
+            &mangaread_core::domain::Manga,
+            mangaread_core::domain::Chapter,
+        )> = None;
+        if let Some(ch_id) = chapter_id {
+            for m in &manga_entries {
+                let chapters =
+                    mangaread_core::db::list_chapters_by_manga(&db, m.id).unwrap_or_default();
+                if let Some(ch) = chapters.iter().find(|c| c.id == ch_id) {
+                    found = Some((m, ch.clone()));
+                    break;
+                }
+            }
+        }
+
+        // Fall back to the current behaviour: primary entry's first chapter.
+        let (m, ch) = match found {
+            Some(pair) => pair,
+            None => {
+                let primary = mangaread_core::service::series::pick_primary(&manga_entries, &db)
+                    .or_else(|| manga_entries.first());
+                let Some(m) = primary else {
+                    continue;
+                };
+                let chapters =
+                    mangaread_core::db::list_chapters_by_manga(&db, m.id).unwrap_or_default();
+                let Some(ch) = chapters.first() else {
+                    continue;
+                };
+                (m, ch.clone())
+            }
         };
 
-        let chapters = mangaread_core::db::list_chapters_by_manga(&db, m.id).unwrap_or_default();
-        // Return the first chapter as the resume point
-        if let Some(ch) = chapters.first() {
-            let pages = mangaread_core::db::list_pages_by_chapter(&db, ch.id).unwrap_or_default();
-            results.push(ProgressSeriesItem {
-                id: series_id,
-                title: series.title,
-                cover_url: series
-                    .cover_override
-                    .clone()
-                    .or_else(|| m.cover_url.clone()),
-                manga_id: m.id,
-                chapter_id: ch.id,
-                chapter_number: ch.number,
-                page: 1,
-                total_pages: pages.len() as i64,
-            });
-        }
+        let pages = mangaread_core::db::list_pages_by_chapter(&db, ch.id).unwrap_or_default();
+        results.push(ProgressSeriesItem {
+            id: series_id,
+            title: series.title,
+            cover_url: series
+                .cover_override
+                .clone()
+                .or_else(|| m.cover_url.clone()),
+            manga_id: m.id,
+            chapter_id: ch.id,
+            chapter_number: ch.number,
+            page: 1,
+            total_pages: pages.len() as i64,
+        });
     }
 
     Json(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ids_and_chapters;
+    use crate::test_support::app_with_admin;
+
+    #[test]
+    fn parse_ids_and_chapters_aligns_by_raw_position() {
+        // Valid ids, valid chapters.
+        assert_eq!(
+            parse_ids_and_chapters("1,2,3", Some("10,20,30")),
+            vec![(1, Some(10)), (2, Some(20)), (3, Some(30))]
+        );
+        // Invalid id at position 1: its chapter entry is still consumed,
+        // so position 2 pairs with the third chapter, not the second.
+        assert_eq!(
+            parse_ids_and_chapters("1,abc,3", Some("10,20,30")),
+            vec![(1, Some(10)), (3, Some(30))]
+        );
+        // Invalid chapter entry becomes None but keeps its position.
+        assert_eq!(
+            parse_ids_and_chapters("1,2", Some("10,xyz")),
+            vec![(1, Some(10)), (2, None)]
+        );
+        // Absent chapters: all None.
+        assert_eq!(
+            parse_ids_and_chapters("1,2", None),
+            vec![(1, None), (2, None)]
+        );
+        // Shorter chapters list: missing positions are None.
+        assert_eq!(
+            parse_ids_and_chapters("1,2,3", Some("10")),
+            vec![(1, Some(10)), (2, None), (3, None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn progress_series_returns_matching_chapter() {
+        let (app, _) = app_with_admin().await;
+        let (sid, mid, cid) = {
+            let db = app.state.db.lock().await;
+            let sid = mangaread_core::db::insert_series(&db, "Alpha").unwrap();
+            db.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES ('src', 'alpha', 'Alpha', 'https://source.example/alpha', ?1)",
+                [sid],
+            )
+            .unwrap();
+            let mid = db.last_insert_rowid();
+            // Chapter 1 (first) and chapter 2 (the one we'll request).
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1, 'u')",
+                [mid],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '2', 2, 'u')",
+                [mid],
+            )
+            .unwrap();
+            let cid: i64 = db
+                .query_row(
+                    "SELECT id FROM chapters WHERE manga_id = ?1 AND number = 2",
+                    [mid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (sid, mid, cid)
+        };
+        let body = app
+            .get(
+                &format!("/api/progress-series?ids={sid}&chapters={cid}"),
+                None,
+            )
+            .await
+            .body;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["manga_id"].as_i64().unwrap(), mid);
+        assert_eq!(items[0]["chapter_id"].as_i64().unwrap(), cid);
+        assert_eq!(items[0]["chapter_number"].as_f64().unwrap(), 2.0);
+    }
+
+    #[tokio::test]
+    async fn progress_series_ignores_chapter_from_different_series() {
+        let (app, _) = app_with_admin().await;
+        let (sid_a, _mid_a, cid_b) = {
+            let db = app.state.db.lock().await;
+            // Series A with its own chapter.
+            let sid_a = mangaread_core::db::insert_series(&db, "Alpha").unwrap();
+            db.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES ('src', 'alpha', 'Alpha', 'https://source.example/alpha', ?1)",
+                [sid_a],
+            )
+            .unwrap();
+            let mid_a = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1, 'u')",
+                [mid_a],
+            )
+            .unwrap();
+            // Series B with a chapter we will (wrongly) request for A.
+            let sid_b = mangaread_core::db::insert_series(&db, "Beta").unwrap();
+            db.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES ('src', 'beta', 'Beta', 'https://source.example/beta', ?1)",
+                [sid_b],
+            )
+            .unwrap();
+            let mid_b = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1, 'u')",
+                [mid_b],
+            )
+            .unwrap();
+            let cid_b: i64 = db.last_insert_rowid();
+            (sid_a, mid_a, cid_b)
+        };
+        // Request series A with a chapter id that belongs to series B.
+        // Should fall back to A's first chapter.
+        let body = app
+            .get(
+                &format!("/api/progress-series?ids={sid_a}&chapters={cid_b}"),
+                None,
+            )
+            .await
+            .body;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(items.len(), 1);
+        // chapter_number should be 1.0 (A's first chapter), not the B chapter.
+        assert_eq!(items[0]["chapter_number"].as_f64().unwrap(), 1.0);
+    }
+
+    #[tokio::test]
+    async fn progress_series_without_chapters_param_behaves_as_before() {
+        let (app, _) = app_with_admin().await;
+        let (sid, mid, first_cid, second_cid) = {
+            let db = app.state.db.lock().await;
+            let sid = mangaread_core::db::insert_series(&db, "Alpha").unwrap();
+            db.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES ('src', 'alpha', 'Alpha', 'https://source.example/alpha', ?1)",
+                [sid],
+            )
+            .unwrap();
+            let mid = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1, 'u')",
+                [mid],
+            )
+            .unwrap();
+            let first_cid: i64 = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '2', 2, 'u')",
+                [mid],
+            )
+            .unwrap();
+            let second_cid: i64 = db.last_insert_rowid();
+            (sid, mid, first_cid, second_cid)
+        };
+        // No chapters param: should return the first chapter (number 1.0).
+        let body = app
+            .get(&format!("/api/progress-series?ids={sid}"), None)
+            .await
+            .body;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["manga_id"].as_i64().unwrap(), mid);
+        assert_eq!(items[0]["chapter_number"].as_f64().unwrap(), 1.0);
+        assert_eq!(items[0]["chapter_id"].as_i64().unwrap(), first_cid);
+        assert_ne!(items[0]["chapter_id"].as_i64().unwrap(), second_cid);
+    }
 }

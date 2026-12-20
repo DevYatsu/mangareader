@@ -1,0 +1,218 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PasswordField from '../../components/PasswordField.astro';
+import { fetchMeta } from '../../lib/api';
+import { safeNextPath } from '../../lib/nextPath';
+import { getMessages, resolveLocale } from '../../i18n';
+
+const meta = await fetchMeta(Astro.request);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+if (meta.needs_setup) {
+  return Astro.redirect('/setup');
+}
+
+if (meta.user) {
+  return Astro.redirect('/');
+}
+
+const mode = meta.signup_mode;
+const next = safeNextPath(Astro.url.searchParams.get('next'));
+const nextQuery = next ? `?next=${encodeURIComponent(next)}` : '';
+---
+
+<BaseLayout title={t.auth.signUpTitle} meta={meta} centered={true}>
+  <div class="mx-auto w-full max-w-md py-4">
+    <div class="rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-8 shadow-2xl shadow-black/60">
+      <div class="mb-6">
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white">{t.auth.signUpTitle}</h1>
+      </div>
+
+      <div
+        id="register-error"
+        role="alert"
+        class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+      />
+
+      {mode === 'closed' ? (
+        <p class="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">
+          {t.auth.errSignupClosed}
+        </p>
+      ) : (
+        <>
+          <div
+            id="register-success"
+            role="status"
+            class="mb-5 hidden rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+          >
+            <p class="font-semibold">{t.auth.checkInboxTitle}</p>
+            <p class="mt-1">{t.auth.checkInboxRegisterDesc}</p>
+          </div>
+
+          <form
+            id="register-form"
+            class="space-y-4"
+            data-mode={mode}
+            data-creating={mode === 'direct' ? t.auth.creatingAccount : t.auth.sending}
+            data-sign-up={t.auth.signUpTitle}
+            data-continue-with-email={t.auth.continueWithEmail}
+            data-err-signup-closed={t.auth.errSignupClosed}
+            data-err-could-not-create={t.auth.errCouldNotCreate}
+            data-err-invalid-email={t.auth.errInvalidEmail}
+            data-err-invalid-name={t.auth.errInvalidName}
+            data-err-weak-password={t.auth.errWeakPassword}
+            data-err-rate-limited={t.auth.errRateLimited}
+            data-err-generic={t.auth.errGeneric}
+            data-unreachable={t.auth.serverUnreachable}
+          >
+            {mode === 'direct' && (
+              <div class="space-y-1.5">
+                <label for="register-name" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  {t.auth.displayName}
+                </label>
+                <input
+                  id="register-name"
+                  name="name"
+                  type="text"
+                  required
+                  maxlength="32"
+                  autocomplete="name"
+                  class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                />
+              </div>
+            )}
+
+            <div class="space-y-1.5">
+              <label for="register-email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                {t.auth.email}
+              </label>
+              <input
+                id="register-email"
+                name="email"
+                type="email"
+                required
+                autocomplete="email"
+                class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+            </div>
+
+            {mode === 'direct' && (
+              <PasswordField
+                id="register-password"
+                label={t.auth.password}
+                autocomplete="new-password"
+                minlength={8}
+                showLabel={t.auth.showPassword}
+                hideLabel={t.auth.hidePassword}
+              />
+            )}
+
+            <button
+              id="register-submit"
+              type="submit"
+              class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {mode === 'direct' ? t.auth.signUpTitle : t.auth.continueWithEmail}
+            </button>
+          </form>
+        </>
+      )}
+
+      <p class="mt-5 text-center text-sm text-zinc-400">
+        <a
+          href={`/login${nextQuery}`}
+          class="rounded font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {t.auth.backToSignIn}
+        </a>
+      </p>
+
+      {meta.oauth_providers.length > 0 && (
+        <div class="mt-6 space-y-2.5 border-t border-white/[0.07] pt-6">
+          {meta.oauth_providers.map((p) => (
+            <a
+              href={`/auth/${p.key}${nextQuery}`}
+              class="flex w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/20 hover:bg-white/[0.08]"
+            >
+              {t.auth.continueWith} {p.label}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  import { safeNextPath } from '../../lib/nextPath';
+
+  const form = document.getElementById('register-form') as HTMLFormElement | null;
+  const errBox = document.getElementById('register-error');
+  const successBox = document.getElementById('register-success');
+  const submitBtn = document.getElementById('register-submit') as HTMLButtonElement | null;
+
+  if (form && errBox && successBox && submitBtn) {
+    const mode = form.dataset.mode;
+    const strings = {
+      creating: form.dataset.creating || '',
+      signUp: form.dataset.signUp || '',
+      continueWithEmail: form.dataset.continueWithEmail || '',
+      unreachable: form.dataset.unreachable || '',
+    };
+    const submitLabel = mode === 'direct' ? strings.signUp : strings.continueWithEmail;
+    // Server `code` values map to localised messages; the English `error`
+    // text is never displayed.
+    const errorMessages: Record<string, string> = {
+      signup_closed: form.dataset.errSignupClosed || '',
+      could_not_create: form.dataset.errCouldNotCreate || '',
+      invalid_email: form.dataset.errInvalidEmail || '',
+      invalid_name: form.dataset.errInvalidName || '',
+      weak_password: form.dataset.errWeakPassword || '',
+      rate_limited: form.dataset.errRateLimited || '',
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+      submitBtn.disabled = true;
+      submitBtn.textContent = strings.creating;
+
+      const email = (document.getElementById('register-email') as HTMLInputElement).value;
+      const body: Record<string, string> = { email };
+      if (mode === 'direct') {
+        body.name = (document.getElementById('register-name') as HTMLInputElement).value;
+        body.password = (document.getElementById('register-password') as HTMLInputElement).value;
+      }
+
+      try {
+        const res = await fetch('/api/v1/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          if (mode === 'email') {
+            // Email mode: the account is finished via the link in the inbox.
+            form.classList.add('hidden');
+            successBox.classList.remove('hidden');
+            return;
+          }
+          window.location.href =
+            safeNextPath(new URLSearchParams(window.location.search).get('next')) ?? '/';
+          return;
+        }
+        errBox.textContent =
+          (typeof data.code === 'string' && errorMessages[data.code]) || form.dataset.errGeneric || '';
+        errBox.classList.remove('hidden');
+      } catch {
+        errBox.textContent = strings.unreachable;
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = submitLabel;
+      }
+    });
+  }
+</script>

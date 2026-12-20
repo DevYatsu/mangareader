@@ -52,6 +52,26 @@ pub fn normalize_title(title: &str) -> String {
     clean_display_title(title).to_lowercase()
 }
 
+/// A scraped description, or `None` when it is only a source's SEO template
+/// around the title ("Read <titles> Fastest and highest quality updates",
+/// "<title> chapters for free, don't miss out the latest updates.").
+///
+/// Whole-template match only: titles contain every kind of punctuation, so
+/// cutting sentences out would leave pieces of them behind.
+pub fn clean_description(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let normalized = trimmed
+        .to_lowercase()
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace('\u{2019}', "'");
+    let body = normalized.trim_end_matches('.');
+    let filler = (body.starts_with("read ")
+        && body.ends_with("fastest and highest quality updates"))
+        || body.ends_with("chapters for free, don't miss out the latest updates");
+    (!trimmed.is_empty() && !filler).then(|| trimmed.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +101,32 @@ mod tests {
     fn test_normalize() {
         assert_eq!(normalize_title("Martial Peak"), "martial peak");
         assert_eq!(normalize_title("Martial Peak;;36850575"), "martial peak");
+    }
+
+    #[test]
+    fn test_clean_description_drops_source_templates() {
+        for filler in [
+            "Read Solo Leveling: Ragnarok - updating Fastest and highest quality updates",
+            "Read Breakers - 브레이커즈 Fastest and highest quality updates",
+            "Read Shut Up, Evil Dragon! I Don&#039;t Care? - Dr. X Fastest and highest quality updates",
+            "Mr. Kim Strikes It Rich chapters for free, don't miss out the latest updates.",
+            "Skills! chapters for free, don\u{2019}t miss out the latest updates.",
+            "",
+            "   ",
+        ] {
+            assert_eq!(clean_description(filler), None, "{filler}");
+        }
+    }
+
+    #[test]
+    fn test_clean_description_keeps_genuine_text() {
+        for text in [
+            "A tale of heroism and destiny in a fantasy world.",
+            "Read this amazing story about updates to the hero's journey",
+            "He gives away chapters for free. Then the guild finds out!",
+        ] {
+            assert_eq!(clean_description(text).as_deref(), Some(text));
+        }
+        assert_eq!(clean_description("  Trimmed. "), Some("Trimmed.".into()));
     }
 }

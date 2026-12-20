@@ -4,7 +4,7 @@ import MangaPageFlipLoader from '../../../components/MangaPageFlipLoader.astro';
 import { apiFetch, fetchMeta, type ReaderChapterResponse } from '../../../lib/api';
 import { formatChapter } from '../../../lib/time';
 import { resolveTheme, siteConfig, themeStyleAttr } from '../../../config/site';
-import { getMessages, resolveLocale } from '../../../i18n';
+import { getMessages, isRtlLocale, resolveLocale } from '../../../i18n';
 
 const { manga_id, chapter_id } = Astro.params;
 const [meta, chapterRes] = await Promise.all([
@@ -23,12 +23,15 @@ const data = chapterRes.data;
 const theme = resolveTheme(meta.accent, meta.bg_page);
 const title = data
   ? `${t.home.chPrefix} ${formatChapter(data.chapter_number)} — ${data.manga_title} — ${meta.site_title}`
-  : `Not Found — ${meta.site_title}`;
+  : `${t.reader.notFoundTitle} — ${meta.site_title}`;
 
 const initialLayout = data?.prefs?.layout === 'vertical' ? 'single' : (data?.prefs?.layout ?? 'strip');
 const initialDirection = data?.prefs?.direction ?? 'rtl';
 const initialBg = data?.prefs?.bg ?? 'black';
 const initialWidth = data?.prefs?.width && data.prefs.width >= 480 ? data.prefs.width : 820;
+
+const prevUrl = data?.prev_chapter ? `/read/${data.manga_id}/${data.prev_chapter.id}` : null;
+const nextUrl = data?.next_chapter ? `/read/${data.manga_id}/${data.next_chapter.id}` : null;
 
 const payload = data
   ? JSON.stringify({
@@ -39,8 +42,8 @@ const payload = data
       totalPages: data.total_pages,
       syncing: data.syncing,
       loggedIn: Boolean(meta.user),
-      prevUrl: data.prev_chapter ? `/read/${data.manga_id}/${data.prev_chapter.id}` : null,
-      nextUrl: data.next_chapter ? `/read/${data.manga_id}/${data.next_chapter.id}` : null,
+      prevUrl,
+      nextUrl,
       prefs: {
         layout: initialLayout,
         direction: initialDirection,
@@ -50,16 +53,20 @@ const payload = data
       strings: {
         noCommentsYet: t.reader.noCommentsYet,
         revealSpoiler: t.reader.revealSpoiler,
+        loading: t.ui.loading,
+        genericError: t.ui.genericError,
+        commentPosted: t.ui.commentPosted,
+        readerFallback: t.ui.readerFallback,
       },
     }).replace(/</g, '\\u003c')
   : '{}';
 ---
 
 <!doctype html>
-<html lang={locale} class="dark" style={themeStyleAttr(theme)}>
+<html lang={locale} dir={isRtlLocale(locale) ? 'rtl' : 'ltr'} class="dark" style={themeStyleAttr(theme)}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content={theme.background} />
     <title>{title}</title>
     <link rel="preload" href="/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin />
@@ -72,6 +79,7 @@ const payload = data
     data-direction={initialDirection}
     data-bg={initialBg}
     data-focus="0"
+    data-chrome="1"
     style={`--reader-max-w:${initialWidth}px;`}
     class="min-h-dvh bg-[#050506] text-zinc-100 antialiased transition-colors duration-200"
   >
@@ -113,7 +121,7 @@ const payload = data
                 aria-label={t.reader.backToSeries}
                 class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
               >
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M19 12H5m7-7-7 7 7 7" />
                 </svg>
               </a>
@@ -133,18 +141,43 @@ const payload = data
 
             <div class="flex shrink-0 items-center gap-1.5">
               <span
-                id="reader-topbar-counter"
+                id="reader-topbar-counter" dir="ltr"
                 class="hidden sm:inline-flex rounded-lg bg-white/[0.06] px-2.5 py-1 font-display text-xs font-semibold text-zinc-200 tabular-nums"
               >
                 1 / {data.total_pages}
               </span>
+
+              {prevUrl && (
+                <a
+                  href={prevUrl}
+                  aria-label={t.ui.previousChapter}
+                  title={t.ui.previousChapter}
+                  class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                >
+                  <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 18l-6-6 6-6" />
+                  </svg>
+                </a>
+              )}
+              {nextUrl && (
+                <a
+                  href={nextUrl}
+                  aria-label={t.ui.nextChapter}
+                  title={t.ui.nextChapter}
+                  class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                >
+                  <svg class="h-5 w-5 rtl:-scale-x-100" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </a>
+              )}
 
               <button
                 id="reader-focus-btn"
                 type="button"
                 title={`${t.reader.shortcutFocus} (F)`}
                 aria-label={t.reader.shortcutFocus}
-                class="inline-flex h-10 w-10 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+                class="hidden h-10 w-10 items-center justify-center rounded-xl text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer sm:inline-flex"
               >
                 <svg class="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
@@ -185,49 +218,28 @@ const payload = data
           <button
             id="hud-prev-btn"
             type="button"
-            aria-label="Previous page"
-            class="hidden h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            aria-label={t.ui.previousPage}
+            class="hidden h-10 w-10 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             &lsaquo;
           </button>
           <button
             id="hud-page-btn"
             type="button"
-            aria-label="Toggle reader menu"
-            class="px-3 py-1 font-display tabular-nums text-zinc-100 hover:text-accent cursor-pointer"
+            dir="ltr"
+            aria-label={t.ui.toggleControls}
+            class="inline-flex min-h-10 items-center px-3 font-display tabular-nums text-zinc-100 hover:text-accent cursor-pointer"
           >
             1 / {data.total_pages}
           </button>
           <button
             id="hud-next-btn"
             type="button"
-            aria-label="Next page"
-            class="hidden h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            aria-label={t.ui.nextPage}
+            class="hidden h-10 w-10 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             &rsaquo;
           </button>
-        </div>
-
-        <!-- Tap Zones for Single / Double Paged Modes -->
-        <div id="reader-zones" class="fixed inset-0 z-20 hidden">
-          <button
-            type="button"
-            data-zone="left"
-            aria-label="Left navigation zone"
-            class="absolute inset-y-0 left-0 w-[32%] bg-transparent cursor-pointer focus:outline-none"
-          />
-          <button
-            type="button"
-            data-zone="center"
-            aria-label="Toggle reader controls"
-            class="absolute inset-y-0 left-[32%] w-[36%] bg-transparent cursor-pointer focus:outline-none"
-          />
-          <button
-            type="button"
-            data-zone="right"
-            aria-label="Right navigation zone"
-            class="absolute inset-y-0 right-0 w-[32%] bg-transparent cursor-pointer focus:outline-none"
-          />
         </div>
 
         <!-- Reader Canvas -->
@@ -237,12 +249,22 @@ const payload = data
               <MangaPageFlipLoader label={t.reader.loadingPages} />
               <p class="text-xs text-zinc-400">{t.reader.syncingArtwork}</p>
             </div>
+            <div id="sync-slow-box" class="hidden rounded-2xl border border-white/10 bg-zinc-900/70 p-6 text-center">
+              <p class="text-sm text-zinc-300">{t.ui.syncSlow}</p>
+              <button
+                id="sync-slow-retry"
+                type="button"
+                class="mt-4 inline-flex min-h-10 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg transition hover:bg-accent-hover cursor-pointer"
+              >
+                {t.reader.retry}
+              </button>
+            </div>
             <div class="aspect-[3/4] w-full animate-pulse rounded-xl bg-zinc-900" />
             <div class="aspect-[3/4] w-full animate-pulse rounded-xl bg-zinc-900" />
           </main>
         ) : data.total_pages === 0 ? (
           <main class="flex min-h-dvh flex-col items-center justify-center px-4 text-center">
-            <p class="font-display text-lg font-semibold text-zinc-200">{t.reader.noPagesYet}</p>
+            <p class="font-display text-lg font-semibold">{t.reader.noPagesYet}</p>
             <a
               href={data.back_url}
               class="mt-4 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover"
@@ -251,10 +273,34 @@ const payload = data
             </a>
           </main>
         ) : (
-          <main id="reader-canvas" class="mx-auto w-full pt-14">
+          <main id="reader-canvas" class="relative mx-auto w-full pt-14">
+            <!-- Tap Zones for Single / Double Paged Modes: pointer conveniences only,
+                 hidden from assistive tech; keyboard users have the HUD and arrow keys.
+                 They span the full canvas so taps in the side margins turn pages too. -->
+            <div id="reader-zones" class="absolute inset-0 z-20 hidden" aria-hidden="true">
+              <button
+                type="button"
+                data-zone="left"
+                tabindex="-1"
+                class="absolute inset-y-0 left-0 w-[32%] bg-transparent cursor-pointer"
+              />
+              <button
+                type="button"
+                data-zone="center"
+                tabindex="-1"
+                class="absolute inset-y-0 left-[32%] w-[36%] bg-transparent cursor-pointer"
+              />
+              <button
+                type="button"
+                data-zone="right"
+                tabindex="-1"
+                class="absolute inset-y-0 right-0 w-[32%] bg-transparent cursor-pointer"
+              />
+            </div>
             <div
               id="reader-pages"
-              class="mx-auto flex w-full flex-col items-center"
+              dir="ltr"
+              class="relative mx-auto flex w-full flex-col items-center"
               style="max-width: var(--reader-max-w, 820px);"
             >
               {data.pages.map((page, idx) => (
@@ -269,23 +315,23 @@ const payload = data
                     <div class="relative flex flex-col items-center gap-3">
                       <span class="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-accent" aria-hidden="true" />
                       <span class="rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-300 shadow-lg">
-                        Loading page {page.index}...
+                        {t.reader.loadingPage.replace('{n}', String(page.index))}
                       </span>
                     </div>
                   </div>
                   <img
                     src={page.url}
-                    alt={`Page ${page.index}`}
+                    alt={t.reader.pageAlt.replace('{n}', String(page.index))}
                     loading={idx < 2 ? 'eager' : 'lazy'}
                     fetchpriority={idx < 2 ? 'high' : undefined}
                     decoding="async"
                     class="reader-page-img absolute inset-0 mx-auto block h-full w-full object-contain opacity-0 transition-opacity duration-300"
                   />
                   <div class="reader-page-error relative min-h-[65dvh] w-full flex-col items-center justify-center gap-3 py-16 text-center">
-                    <p class="text-xs text-zinc-400">Page {page.index} {t.reader.pageFailed}</p>
+                    <p class="text-xs text-zinc-400">{t.reader.pageFailedLoad.replace('{n}', String(page.index))}</p>
                     <button
                       type="button"
-                      class="reader-retry-btn rounded-xl border border-accent-border bg-accent-soft px-4 py-2 text-xs font-semibold text-accent hover:border-accent cursor-pointer"
+                      class="reader-retry-btn relative z-30 rounded-xl border border-accent-border bg-accent-soft px-4 py-2 text-xs font-semibold text-accent hover:border-accent cursor-pointer"
                     >
                       {t.reader.retry}
                     </button>
@@ -305,9 +351,9 @@ const payload = data
             <div class="manga-screentone-subtle pointer-events-none absolute inset-0 opacity-45" aria-hidden="true" />
             <div class="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">{t.reader.finishedChapter}</p>
+                <p class="text-xs font-medium uppercase tracking-wider text-zinc-400">{t.reader.finishedChapter}</p>
                 <h2 class="mt-0.5 font-display text-lg font-bold text-white">
-                  {data.manga_title} · Ch. {formatChapter(data.chapter_number)}
+                  {data.manga_title} · {t.home.chPrefix} {formatChapter(data.chapter_number)}
                 </h2>
               </div>
 
@@ -317,7 +363,7 @@ const payload = data
                     href={`/read/${data.manga_id}/${data.prev_chapter.id}`}
                     class="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-white/10"
                   >
-                    &larr; {t.home.chPrefix} {formatChapter(data.prev_chapter.number)}
+                    <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&larr;</span> {t.home.chPrefix} {formatChapter(data.prev_chapter.number)}
                   </a>
                 ) : (
                   <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
@@ -337,7 +383,7 @@ const payload = data
                     href={`/read/${data.manga_id}/${data.next_chapter.id}`}
                     class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover"
                   >
-                    {t.home.nextPrefix}: {t.home.chPrefix} {formatChapter(data.next_chapter.number)} &rarr;
+                    {t.home.nextPrefix}: {t.home.chPrefix} {formatChapter(data.next_chapter.number)} <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
                   </a>
                 ) : (
                   <span class="inline-flex rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-zinc-600">
@@ -349,7 +395,7 @@ const payload = data
 
             {data.upcoming.length > 1 && (
               <div class="mt-5 border-t border-white/[0.07] pt-4">
-                <p class="mb-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">{t.reader.upNext}</p>
+                <p class="mb-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.upNext}</p>
                 <div class="flex flex-wrap gap-2">
                   {data.upcoming.map((up) => (
                     <a
@@ -393,7 +439,7 @@ const payload = data
                     required
                     maxlength="2000"
                     placeholder={t.reader.commentPlaceholder}
-                    class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    class="w-full rounded-xl border border-white/10 bg-obsidian p-3.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
                   />
                   <div class="flex items-center justify-between">
                     <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
@@ -414,34 +460,34 @@ const payload = data
                 </form>
               ) : (
                 <p class="mb-5 rounded-xl border border-white/[0.06] bg-obsidian/60 px-4 py-3 text-xs text-zinc-400">
-                  <a href="/login" class="font-semibold text-accent hover:text-accent-hover">{t.nav.signIn}</a> {t.reader.signInToDiscuss}
+                  <a href={`/login?next=${encodeURIComponent(Astro.url.pathname)}`} class="font-semibold text-accent hover:text-accent-hover">{t.nav.signIn}</a> {t.reader.signInToDiscuss}
                 </p>
               )}
 
-              <p id="comments-status" class="text-xs text-zinc-500" />
+              <p id="comments-status" role="status" class="text-xs text-zinc-400" />
               <ol id="comments-list" class="divide-y divide-white/[0.06]" />
             </div>
           )}
         </section>
 
-        <!-- Slide-Over Settings Drawer -->
-        <div id="reader-settings-drawer" class="fixed inset-0 z-50 hidden">
-          <div id="settings-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-xs" />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label={t.reader.settingsTitle}
-            class="absolute inset-y-0 right-0 flex w-full max-w-sm flex-col border-l border-white/10 bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-2xl"
-          >
+        <!-- Settings Drawer: native modal dialog (focus trap, Escape, focus return) -->
+        <dialog
+          id="reader-settings-drawer"
+          aria-label={t.reader.settingsTitle}
+          class="bg-zinc-950/95 text-zinc-100 shadow-2xl backdrop-blur-2xl"
+        >
+          <div class="flex h-full flex-col border-l border-white/10">
             <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
               <h2 class="font-display text-lg font-bold text-white">{t.reader.settingsTitle}</h2>
               <button
                 id="settings-close-btn"
                 type="button"
-                aria-label="Close settings"
-                class="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                aria-label={t.ui.close}
+                class="inline-flex h-11 w-11 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-white/10 hover:text-white cursor-pointer"
               >
-                ✕
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
               </button>
             </div>
 
@@ -486,8 +532,8 @@ const payload = data
                 </div>
               </div>
 
-              <!-- Reading Direction -->
-              <div class="space-y-2.5">
+              <!-- Reading Direction (paged layouts only) -->
+              <div id="setting-direction-group" class="space-y-2.5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.readingDirection}</p>
                 <div class="grid grid-cols-2 gap-2">
                   <button
@@ -538,8 +584,8 @@ const payload = data
                 </div>
               </div>
 
-              <!-- Max Page Width -->
-              <div class="space-y-2.5">
+              <!-- Max Page Width (strip layout only) -->
+              <div id="setting-width-group" class="space-y-2.5">
                 <div class="flex items-center justify-between">
                   <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t.reader.columnWidth}</p>
                   <span id="width-value-label" class="font-display text-xs font-semibold text-accent tabular-nums">
@@ -568,8 +614,8 @@ const payload = data
                 </div>
               </div>
             </div>
-          </aside>
-        </div>
+          </div>
+        </dialog>
 
         <script id="reader-bootstrap" type="application/json" set:html={payload} />
       </>
@@ -666,28 +712,74 @@ const payload = data
       body[data-focus="1"] #reader-focus-exit {
         display: inline-flex;
       }
+
+      /* Chrome visibility: topbar slides away, HUD fades; keyboard focus inside the HUD reveals it. */
+      body[data-chrome="0"] #reader-topbar {
+        transform: translateY(-100%);
+      }
+      body[data-chrome="0"] #reader-hud {
+        opacity: 0;
+        pointer-events: none;
+      }
+      body[data-chrome="0"] #reader-hud:focus-within {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      /* Keep floating controls clear of the safe area */
+      #reader-hud,
+      #reader-focus-exit {
+        bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+      }
+
+      /* Settings drawer as a native modal dialog: right slide-over */
+      #reader-settings-drawer {
+        position: fixed;
+        inset: 0 0 0 auto;
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        max-width: 24rem;
+        height: 100dvh;
+        max-height: 100dvh;
+        border: none;
+      }
+      #reader-settings-drawer::backdrop {
+        background: rgb(0 0 0 / 0.6);
+        backdrop-filter: blur(4px);
+      }
+
+      /* Visible keyboard focus ring for every interactive element */
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--brand-accent);
+        outline-offset: 2px;
+      }
     </style>
 
     <script>
       import { formatAbsoluteDate, relativeTime } from '../../../lib/time';
+      import { escapeHtml } from '../../../lib/card';
 
       const bootEl = document.getElementById('reader-bootstrap');
       if (bootEl && bootEl.textContent) {
         const cfg = JSON.parse(bootEl.textContent);
         const body = document.getElementById('reader-body')!;
-        const topbar = document.getElementById('reader-topbar')!;
         const progressBar = document.getElementById('reader-progress-bar')!;
         const topbarCounter = document.getElementById('reader-topbar-counter')!;
         const hudPageBtn = document.getElementById('hud-page-btn')!;
         const hudPrevBtn = document.getElementById('hud-prev-btn')!;
         const hudNextBtn = document.getElementById('hud-next-btn')!;
         const zones = document.getElementById('reader-zones')!;
-        const drawer = document.getElementById('reader-settings-drawer')!;
+        const drawer = document.getElementById('reader-settings-drawer') as HTMLDialogElement | null;
         const widthSlider = document.getElementById('reader-width-slider') as HTMLInputElement | null;
         const widthLabel = document.getElementById('width-value-label');
         const pages = Array.from(document.querySelectorAll<HTMLElement>('.reader-page-item'));
 
-        // Sync polling if chapter is still scraping
+        // Sync polling if chapter is still scraping; offers a manual retry after 25 tries.
         if (cfg.syncing) {
           let tries = 0;
           const iv = window.setInterval(async () => {
@@ -700,9 +792,13 @@ const payload = data
                 window.location.reload();
               }
             } catch { /* ignore */ }
-            if (tries >= 25) window.clearInterval(iv);
+            if (tries >= 25) {
+              window.clearInterval(iv);
+              document.getElementById('sync-slow-box')?.classList.remove('hidden');
+            }
           }, 1500);
         }
+        document.getElementById('sync-slow-retry')?.addEventListener('click', () => window.location.reload());
 
         // Load saved local prefs overlay
         const LOCAL_PREFS_KEY = 'mangaread_astro_prefs';
@@ -725,23 +821,55 @@ const payload = data
           return Math.max(1, Math.min(cfg.totalPages || 1, Math.round(page)));
         }
 
+        // Effective layout: double spreads fall back to single below the md breakpoint.
+        function effectiveLayout(): 'strip' | 'single' | 'double' {
+          return prefs.layout === 'double' && window.innerWidth < 768 ? 'single' : prefs.layout;
+        }
+
+        // Odd start page of the spread containing `page` (spreads are 1-2, 3-4, ...).
+        function spreadStart(page: number): number {
+          const p = clampPage(page);
+          return p % 2 === 0 ? p - 1 : p;
+        }
+
+        // Last page visible in the spread starting at `start` (a lone last page allowed).
+        function spreadEnd(start: number): number {
+          return Math.min(start + 1, Math.max(1, cfg.totalPages));
+        }
+
+        // Page that represents reading progress: the last page actually visible.
+        function visibleProgressPage(page: number): number {
+          return effectiveLayout() === 'double' ? spreadEnd(spreadStart(page)) : clampPage(page);
+        }
+
+        function counterText(page: number): string {
+          if (effectiveLayout() === 'double') {
+            const start = spreadStart(page);
+            const end = spreadEnd(start);
+            return end > start ? `${start}–${end} / ${cfg.totalPages}` : `${start} / ${cfg.totalPages}`;
+          }
+          return `${clampPage(page)} / ${cfg.totalPages}`;
+        }
+
         function readSavedPosition(): { page: number; offsetRatio: number; extraY: number } | null {
           if (cfg.totalPages === 0) return null;
-          // 1. Explicit URL hash (#p=N)
+          // 1. One-time URL instruction (#p=N): prefer the exact saved position when it is
+          // already on page N, then drop the hash so a reload restores the latest position.
+          let hashPage: number | null = null;
           const hashMatch = window.location.hash.match(/^#p=(\d+)$/);
           if (hashMatch) {
             const p = Number(hashMatch[1]);
-            if (Number.isFinite(p) && p >= 1) {
-              return { page: clampPage(p), offsetRatio: 0, extraY: 0 };
-            }
+            if (Number.isFinite(p) && p >= 1) hashPage = clampPage(p);
+            history.replaceState(null, '', window.location.pathname + window.location.search);
           }
           // 2. Exact per-chapter scroll/page position
+          let saved: { page: number; offsetRatio: number; extraY: number } | null = null;
           try {
             const raw = localStorage.getItem(POS_STORAGE_KEY);
             if (raw) {
               const parsed = JSON.parse(raw);
               if (parsed && typeof parsed.page === 'number' && parsed.page >= 1) {
-                return {
+                saved = {
                   page: clampPage(parsed.page),
                   offsetRatio:
                     typeof parsed.offsetRatio === 'number' && Number.isFinite(parsed.offsetRatio)
@@ -755,6 +883,10 @@ const payload = data
               }
             }
           } catch { /* ignore */ }
+          if (hashPage !== null) {
+            return saved && saved.page === hashPage ? saved : { page: hashPage, offsetRatio: 0, extraY: 0 };
+          }
+          if (saved) return saved;
           // 3. Fallback to series-level reading progress
           if (cfg.seriesId) {
             try {
@@ -791,7 +923,7 @@ const payload = data
           if (restoring || cfg.totalPages === 0) return;
           const pos =
             override ??
-            (prefs.layout === 'strip'
+            (effectiveLayout() === 'strip'
               ? captureStripPosition()
               : { page: currentPage || 1, offsetRatio: 0, extraY: 0 });
           try {
@@ -826,7 +958,7 @@ const payload = data
 
         function setChrome(visible: boolean) {
           chromeVisible = visible;
-          topbar.style.transform = visible ? 'translateY(0)' : 'translateY(-100%)';
+          body.dataset.chrome = visible ? '1' : '0';
         }
 
         function savePrefs() {
@@ -854,7 +986,7 @@ const payload = data
             const key = 'mangaread_read_' + cfg.seriesId;
             let state: Record<string, unknown> = {};
             try { state = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* ignore */ }
-            state['ch_' + cfg.chapterId] = { status, page, updated: new Date().toISOString() };
+            state['ch_' + cfg.chapterId] = { status, page, num: cfg.chapterNumber, updated: new Date().toISOString() };
             localStorage.setItem(key, JSON.stringify(state));
           }
           if (cfg.loggedIn) {
@@ -866,19 +998,30 @@ const payload = data
           }
         }
 
-        function updateCounters(page: number, persist = true) {
-          const nextPage = clampPage(page);
-          if (nextPage === currentPage) return;
-          currentPage = nextPage;
-          const text = `${currentPage} / ${cfg.totalPages}`;
+        function renderCounter() {
+          const text = counterText(currentPage);
           topbarCounter.textContent = text;
           hudPageBtn.textContent = text;
-          const pct = cfg.totalPages > 0 ? Math.round((currentPage / cfg.totalPages) * 100) : 0;
+          const shown = visibleProgressPage(currentPage);
+          const pct = cfg.totalPages > 0 ? Math.round((shown / cfg.totalPages) * 100) : 0;
           progressBar.style.width = `${pct}%`;
+        }
+
+        let lastShownPage = 0;
+        function updateCounters(page: number, persist = true) {
+          let nextPage = clampPage(page);
+          if (effectiveLayout() === 'double') nextPage = spreadStart(nextPage);
+          // Switching single -> double can reveal the last page without moving currentPage.
+          const shown = visibleProgressPage(nextPage);
+          const changed = nextPage !== currentPage || shown > lastShownPage;
+          currentPage = nextPage;
+          lastShownPage = shown;
+          renderCounter();
+          if (!changed) return;
           if (persist) {
-            saveProgress(currentPage);
+            saveProgress(visibleProgressPage(currentPage));
             saveScrollPosition(
-              prefs.layout === 'strip' ? undefined : { page: currentPage, offsetRatio: 0, extraY: 0 },
+              effectiveLayout() === 'strip' ? undefined : { page: currentPage, offsetRatio: 0, extraY: 0 },
             );
           }
           preloadAhead(currentPage);
@@ -905,7 +1048,7 @@ const payload = data
           img?.classList.toggle('opacity-0', state !== 'ready');
           img?.classList.toggle('opacity-100', state === 'ready');
           // Keep the restored strip position anchored when preceding images change height on load.
-          if (anchorTarget && prefs.layout === 'strip' && state !== 'loading') {
+          if (anchorTarget && effectiveLayout() === 'strip' && state !== 'loading') {
             const idx = Number(fig.dataset.pageIdx || '0');
             if (idx > 0 && idx <= anchorTarget.page) {
               const target = anchorTarget;
@@ -938,19 +1081,30 @@ const payload = data
         });
 
         function renderPagedView() {
-          const effectiveLayout =
-            prefs.layout === 'double' && window.innerWidth < 768 ? 'single' : prefs.layout;
-          body.setAttribute('data-layout', effectiveLayout);
+          const layout = effectiveLayout();
+          body.setAttribute('data-layout', layout);
           body.setAttribute('data-direction', prefs.direction);
           body.setAttribute('data-bg', prefs.bg);
           body.style.setProperty('--reader-max-w', `${prefs.width}px`);
 
-          const isPaged = effectiveLayout !== 'strip';
+          // Normalise to the odd spread start in double layout (step, restore, layout
+          // change and resize) and refresh the counter for the current layout.
+          updateCounters(currentPage);
+
+          const isPaged = layout !== 'strip';
           zones.classList.toggle('hidden', !isPaged);
           hudPrevBtn.classList.toggle('hidden', !isPaged);
           hudPrevBtn.classList.toggle('inline-flex', isPaged);
           hudNextBtn.classList.toggle('hidden', !isPaged);
           hudNextBtn.classList.toggle('inline-flex', isPaged);
+
+          // Reading direction only matters in paged layouts; column width only in strip.
+          document
+            .getElementById('setting-direction-group')
+            ?.classList.toggle('hidden', layout === 'strip');
+          document
+            .getElementById('setting-width-group')
+            ?.classList.toggle('hidden', layout !== 'strip');
 
           pages.forEach((el, idx) => {
             const pageNum = idx + 1;
@@ -958,12 +1112,12 @@ const payload = data
             if (!isPaged) {
               el.hidden = false;
               el.classList.remove('animate-page-turn');
-            } else if (effectiveLayout === 'single') {
+            } else if (layout === 'single') {
               el.hidden = pageNum !== currentPage;
             } else {
-              // Double spread: show pair starting at odd/current index
-              const start = currentPage % 2 === 0 ? currentPage - 1 : currentPage;
-              el.hidden = pageNum !== start && pageNum !== start + 1;
+              // Double spread: show the pair starting at the odd spread start.
+              const start = spreadStart(currentPage);
+              el.hidden = pageNum < start || pageNum > spreadEnd(start);
             }
             if (isPaged && !el.hidden && wasHidden) {
               el.classList.remove('animate-page-turn');
@@ -993,13 +1147,23 @@ const payload = data
         }
 
         function stepPage(delta: number) {
-          const step = prefs.layout === 'double' && window.innerWidth >= 768 ? 2 : 1;
+          const layout = effectiveLayout();
+          const step = layout === 'double' ? 2 : 1;
           const next = currentPage + delta * step;
           if (next < 1) {
             if (cfg.prevUrl) window.location.href = cfg.prevUrl;
             return;
           }
           if (next > cfg.totalPages) {
+            // Past the end: leave for the next chapter only when no page after the
+            // current spread is still unseen.
+            const lastVisible = layout === 'double' ? spreadEnd(currentPage) : currentPage;
+            if (lastVisible < cfg.totalPages) {
+              updateCounters(layout === 'double' ? spreadStart(lastVisible + 1) : lastVisible + 1);
+              renderPagedView();
+              window.scrollTo({ top: 0 });
+              return;
+            }
             if (cfg.nextUrl) window.location.href = cfg.nextUrl;
             return;
           }
@@ -1008,11 +1172,23 @@ const payload = data
           window.scrollTo({ top: 0 });
         }
 
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+        // Strip layout: move by most of a screen. Webtoon pages can be many screens tall,
+        // so jumping page to page would skip unread panels.
+        function stepStrip(delta: number) {
+          clearAnchor();
+          window.scrollBy({
+            top: delta * (window.innerHeight - TOPBAR_OFFSET) * 0.85,
+            behavior: reduceMotion.matches ? 'auto' : 'smooth',
+          });
+        }
+
         // IntersectionObserver for strip mode page tracking
         if (pages.length > 0 && 'IntersectionObserver' in window) {
           const io = new IntersectionObserver(
             (entries) => {
-              if (prefs.layout !== 'strip' || restoring || anchorTarget) return;
+              if (effectiveLayout() !== 'strip' || restoring || anchorTarget) return;
               for (const entry of entries) {
                 if (!entry.isIntersecting) continue;
                 const idx = Number((entry.target as HTMLElement).dataset.pageIdx || '1');
@@ -1043,7 +1219,7 @@ const payload = data
             scrollFrame = requestAnimationFrame(() => {
               scrollFrame = 0;
               const y = window.scrollY;
-              if (prefs.layout !== 'strip') {
+              if (effectiveLayout() !== 'strip') {
                 lastY = y;
                 return;
               }
@@ -1092,12 +1268,29 @@ const payload = data
         hudNextBtn.addEventListener('click', () => stepPage(1));
         hudPageBtn.addEventListener('click', () => setChrome(!chromeVisible));
 
-        // Settings drawer toggles
-        const openDrawer = () => drawer.classList.remove('hidden');
-        const closeDrawer = () => drawer.classList.add('hidden');
+        // Strip layout: a plain click/tap on the pages toggles the chrome.
+        // Scrolling, dragging and text selection must not trigger it.
+        document.getElementById('reader-pages')?.addEventListener('click', (e) => {
+          if (effectiveLayout() !== 'strip') return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button, a')) return;
+          const selection = window.getSelection();
+          if (selection && !selection.isCollapsed) return;
+          setChrome(!chromeVisible);
+        });
+
+        // Settings drawer (native modal dialog)
+        const openDrawer = () => {
+          if (drawer && !drawer.open) drawer.showModal();
+        };
+        const closeDrawer = () => {
+          if (drawer?.open) drawer.close();
+        };
         document.getElementById('reader-settings-btn')?.addEventListener('click', openDrawer);
         document.getElementById('settings-close-btn')?.addEventListener('click', closeDrawer);
-        document.getElementById('settings-backdrop')?.addEventListener('click', closeDrawer);
+        drawer?.addEventListener('click', (e) => {
+          if (e.target === drawer) closeDrawer();
+        });
 
         document.querySelectorAll<HTMLElement>('.setting-layout-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -1105,7 +1298,7 @@ const payload = data
             prefs.layout = btn.dataset.setLayout;
             renderPagedView();
             savePrefs();
-            if (prefs.layout === 'strip' && currentPage > 1) {
+            if (effectiveLayout() === 'strip' && currentPage > 1) {
               requestAnimationFrame(() =>
                 scrollToSavedPosition({ page: currentPage, offsetRatio: 0, extraY: 0 }),
               );
@@ -1147,30 +1340,35 @@ const payload = data
 
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => {
-          const tag = (document.activeElement?.tagName || '').toLowerCase();
-          if (tag === 'input' || tag === 'textarea') return;
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          const active = document.activeElement as HTMLElement | null;
+          const tag = (active?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea' || tag === 'select' || active?.isContentEditable) return;
+
+          if (drawer?.open) {
+            // Modal dialog open: only S toggles it shut; all other shortcuts stay inert.
+            // Escape is handled natively by the dialog.
+            if (e.key === 's' || e.key === 'S') closeDrawer();
+            return;
+          }
           if (
             anchorTarget &&
             ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End'].includes(e.key)
           ) {
             clearAnchor();
           }
-          if (e.key === 'Escape') {
-            closeDrawer();
-            return;
-          }
           if (e.key === 'f' || e.key === 'F') {
             toggleFocus();
           } else if (e.key === 's' || e.key === 'S') {
-            drawer.classList.toggle('hidden');
+            openDrawer();
           } else if (e.key === 'm' || e.key === 'M') {
             setChrome(!chromeVisible);
-          } else if (prefs.layout !== 'strip') {
-            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-              stepPage(prefs.direction === 'rtl' ? -1 : 1);
-            } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-              stepPage(prefs.direction === 'rtl' ? 1 : -1);
-            }
+          } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+            if (effectiveLayout() === 'strip') stepStrip(1);
+            else stepPage(prefs.direction === 'rtl' ? -1 : 1);
+          } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+            if (effectiveLayout() === 'strip') stepStrip(-1);
+            else stepPage(prefs.direction === 'rtl' ? 1 : -1);
           }
         });
 
@@ -1192,13 +1390,19 @@ const payload = data
         }
 
         const shouldRestoreStrip =
-          prefs.layout === 'strip' &&
+          effectiveLayout() === 'strip' &&
           savedPos !== null &&
           (savedPos.page > 1 || savedPos.offsetRatio > 0.01 || savedPos.extraY > 0);
 
         restoring = shouldRestoreStrip;
         updateCounters(initialPage, !savedPos);
         renderPagedView();
+
+        // The opening view already shows the last page (e.g. a one-spread chapter or a
+        // restored position on the final spread): record progress right away.
+        if (effectiveLayout() !== 'strip' && visibleProgressPage(currentPage) >= cfg.totalPages) {
+          saveProgress(visibleProgressPage(currentPage));
+        }
 
         if (shouldRestoreStrip && savedPos) {
           anchorTarget = savedPos;
@@ -1220,16 +1424,16 @@ const payload = data
         const commentsCount = document.getElementById('comments-count-badge');
         const composeForm = document.getElementById('comment-compose-form') as HTMLFormElement | null;
 
-        async function loadComments() {
-          if (!commentsBox || !commentsList) return;
+        async function loadComments(): Promise<boolean> {
+          if (!commentsBox || !commentsList) return false;
           const sid = commentsBox.dataset.seriesId;
           const ch = commentsBox.dataset.chapterNumber;
-          if (commentsStatus) commentsStatus.textContent = 'Loading comments...';
+          if (commentsStatus) commentsStatus.textContent = cfg.strings.loading;
           try {
             const res = await fetch(`/api/comments?series=${sid}&chapter=${ch}`);
             if (!res.ok) {
-              if (commentsStatus) commentsStatus.textContent = '';
-              return;
+              if (commentsStatus) commentsStatus.textContent = cfg.strings.genericError;
+              return false;
             }
             const payload = await res.json();
             const items = payload.comments || [];
@@ -1238,8 +1442,8 @@ const payload = data
             }
             if (commentsStatus) commentsStatus.textContent = '';
             if (items.length === 0) {
-              commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-500">${cfg.strings.noCommentsYet}</li>`;
-              return;
+              commentsList.innerHTML = `<li class="py-6 text-center text-xs text-zinc-400">${cfg.strings.noCommentsYet}</li>`;
+              return true;
             }
             commentsList.innerHTML = items
               .map((c: any) => {
@@ -1248,12 +1452,12 @@ const payload = data
                   : `<p class="mt-1.5 whitespace-pre-wrap text-sm text-zinc-300">${escapeHtml(c.body)}</p>`;
                 const rawDate = c.created_at || '';
                 const dateHtml = rawDate
-                  ? `<time class="text-zinc-500" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
+                  ? `<time class="text-zinc-400" datetime="${escapeHtml(rawDate)}" title="${escapeHtml(formatAbsoluteDate(rawDate))}">${escapeHtml(relativeTime(rawDate))}</time>`
                   : '';
                 return `
                   <li class="py-4">
                     <div class="flex items-center gap-2 text-xs">
-                      <span class="font-display font-semibold text-white">${escapeHtml(c.author || 'Reader')}</span>
+                      <span class="font-display font-semibold text-white">${escapeHtml(c.author || cfg.strings.readerFallback)}</span>
                       ${dateHtml}
                     </div>
                     ${bodyHtml}
@@ -1269,43 +1473,47 @@ const payload = data
                 btn.remove();
               });
             });
+            return true;
           } catch {
-            if (commentsStatus) commentsStatus.textContent = '';
+            if (commentsStatus) commentsStatus.textContent = cfg.strings.genericError;
+            return false;
           }
         }
 
-        function escapeHtml(str: string): string {
-          return str
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-        }
-
         if (composeForm && commentsBox) {
+          const submitBtn = composeForm.querySelector<HTMLButtonElement>('button[type="submit"]');
           composeForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const bodyInput = document.getElementById('comment-body-input') as HTMLTextAreaElement;
             const spoilerInput = document.getElementById('comment-spoiler-input') as HTMLInputElement;
             const text = bodyInput.value.trim();
             if (!text) return;
-            const res = await fetch('/api/comments', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                series_id: Number(commentsBox.dataset.seriesId),
-                chapter_number: Number(commentsBox.dataset.chapterNumber),
-                body: text,
-                spoiler: Boolean(spoilerInput?.checked),
-              }),
-            });
-            if (res.ok) {
-              bodyInput.value = '';
-              if (spoilerInput) spoilerInput.checked = false;
-              if (commentsStatus) commentsStatus.textContent = '';
-              loadComments();
-            } else if (commentsStatus) {
-              commentsStatus.textContent = 'Could not post comment.';
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+              const res = await fetch('/api/comments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  series_id: Number(commentsBox.dataset.seriesId),
+                  chapter_number: Number(commentsBox.dataset.chapterNumber),
+                  body: text,
+                  spoiler: Boolean(spoilerInput?.checked),
+                }),
+              });
+              if (res.ok) {
+                bodyInput.value = '';
+                if (spoilerInput) spoilerInput.checked = false;
+                const loaded = await loadComments();
+                if (commentsStatus) {
+                  commentsStatus.textContent = loaded ? cfg.strings.commentPosted : cfg.strings.genericError;
+                }
+              } else if (commentsStatus) {
+                commentsStatus.textContent = cfg.strings.genericError;
+              }
+            } catch {
+              if (commentsStatus) commentsStatus.textContent = cfg.strings.genericError;
+            } finally {
+              if (submitBtn) submitBtn.disabled = false;
             }
           });
         }

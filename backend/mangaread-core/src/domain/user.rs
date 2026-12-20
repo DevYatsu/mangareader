@@ -93,6 +93,20 @@ pub struct Progress {
     pub updated_at: String,
 }
 
+/// Reading progress with the chapter's number, for series-level queries
+/// where the same chapter number exists under different chapter ids
+/// (multiple sources per series).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressEntry {
+    pub user_id: i64,
+    pub chapter_id: i64,
+    pub page: i64,
+    pub status: String,
+    pub updated_at: String,
+    /// The chapter's number (f64), joined from the chapters table.
+    pub number: f64,
+}
+
 /// A bookmark linking a user to a series.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bookmark {

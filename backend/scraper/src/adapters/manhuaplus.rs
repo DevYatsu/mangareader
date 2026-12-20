@@ -26,6 +26,37 @@ static SEL_CHAPTER: LazyLock<Selector> = LazyLock::new(|| {
 static SEL_PAGE_IMG: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("div.page-chapter img").unwrap());
 
+/// Clean scraped author text: collapse whitespace to single spaces, strip one
+/// leading "Author"/"Authors" label (with optional colon, only as a separate
+/// word so "Authorsmith" is untouched), then drop leftover separators like
+/// "..." or "-". Returns `None` when the remainder is empty or equals
+/// "Updating" (case-insensitive) — the site's placeholder for unknown authors.
+fn clean_author(raw: &str) -> Option<String> {
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_lowercase();
+    let mut remainder = trimmed;
+    for label in ["authors:", "author:", "authors", "author"] {
+        if lower.starts_with(label) {
+            let after = &trimmed[label.len()..];
+            // Only strip when the label is a separate word.
+            if after.is_empty() || after.starts_with(char::is_whitespace) {
+                remainder = after;
+                break;
+            }
+        }
+    }
+    // Drop any leftover separators ("...", "-", ":") before the name.
+    let remainder = remainder.trim_start_matches([' ', '.', '-', ':', ';', ',']);
+    if remainder.is_empty() || remainder.eq_ignore_ascii_case("updating") {
+        return None;
+    }
+    Some(remainder.to_string())
+}
+
 /// Adapter for [Manhuaplus.top](https://manhuaplus.top).
 ///
 /// - **Listing page**: `/all-manga/1` — finds `<a>` links with `href` starting with
@@ -153,18 +184,18 @@ impl SiteAdapter for ManhuaplusAdapter {
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
-        // Description — try meta description
+        // Description — try meta description, clean SEO filler
         let description = document
             .select(&SEL_DESC)
             .next()
             .and_then(|e| e.value().attr("content"))
-            .map(|s| s.to_string());
+            .and_then(mangaread_core::domain::clean_description);
 
         // Author
         let author = document
             .select(&SEL_AUTHOR)
             .next()
-            .map(|e| e.text().collect::<String>().trim().to_string());
+            .and_then(|e| clean_author(&e.text().collect::<String>()));
 
         // Cover — try the detail-page img first
         let cover_url = document
@@ -336,5 +367,36 @@ impl SiteAdapter for ManhuaplusAdapter {
             }
         );
         Ok(pages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_author;
+
+    #[test]
+    fn clean_author_handles_scraped_formats() {
+        // Newlines and extra whitespace collapse, label is stripped.
+        assert_eq!(
+            clean_author("Authors\n   \n   Milkshake tail sauce"),
+            Some("Milkshake tail sauce".to_string())
+        );
+        // Label plus "..." separator and multiple authors.
+        assert_eq!(
+            clean_author("Authors\n ... Maslow\n   -   WAN.Z"),
+            Some("Maslow - WAN.Z".to_string())
+        );
+        // "Updating" placeholder after the label.
+        assert_eq!(clean_author("Authors ... Updating"), None);
+        // "Authorsmith" is a word, not the label — untouched.
+        assert_eq!(clean_author("Authorsmith"), Some("Authorsmith".to_string()));
+        // Empty input.
+        assert_eq!(clean_author(""), None);
+        assert_eq!(clean_author("   \n  "), None);
+        // "Author:" with colon.
+        assert_eq!(clean_author("Author: Maslow"), Some("Maslow".to_string()));
+        // "Updating" without a label.
+        assert_eq!(clean_author("updating"), None);
+        assert_eq!(clean_author("Updating"), None);
     }
 }

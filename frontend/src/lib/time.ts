@@ -11,48 +11,62 @@ function parseTimestamp(dt: string): number {
   return Date.parse(trimmed);
 }
 
-export function relativeTime(dt: string): string {
+function activeLocale(): string {
+  return typeof document === 'undefined' ? 'en' : document.documentElement.lang || 'en';
+}
+
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 31536000],
+  ['month', 2592000],
+  ['week', 604800],
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+];
+
+export function relativeTime(dt: string, locale: string = activeLocale()): string {
   const ts = parseTimestamp(dt);
   if (Number.isNaN(ts)) return dt;
   const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diff < 60) return 'just now';
-  if (diff < 3600) {
-    const mins = Math.floor(diff / 60);
-    return mins === 1 ? '1 min ago' : `${mins} min ago`;
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
+  for (const [unit, seconds] of RELATIVE_UNITS) {
+    if (diff >= seconds) return rtf.format(-Math.floor(diff / seconds), unit);
   }
-  if (diff < 86400) {
-    const hours = Math.floor(diff / 3600);
-    return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
-  }
-  if (diff < 604800) {
-    const days = Math.floor(diff / 86400);
-    return days === 1 ? '1 day ago' : `${days} days ago`;
-  }
-  if (diff < 2592000) {
-    const weeks = Math.floor(diff / 604800);
-    return weeks === 1 ? '1 week ago' : `${weeks} weeks ago`;
-  }
-  if (diff < 31536000) {
-    const months = Math.floor(diff / 2592000);
-    return months === 1 ? '1 month ago' : `${months} months ago`;
-  }
-  const years = Math.floor(diff / 31536000);
-  return years === 1 ? '1 year ago' : `${years} years ago`;
+  return rtf.format(0, 'second');
 }
 
-export function formatAbsoluteDate(dt: string): string {
+export function formatAbsoluteDate(dt: string, locale: string = activeLocale()): string {
   const ts = parseTimestamp(dt);
   if (Number.isNaN(ts)) return dt;
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(ts));
 }
 
 export function formatChapter(num: number): string {
-  return Number.isInteger(num) ? String(num) : String(num);
+  return String(num);
 }
 
-export function chapterCountLabel(count: number): string {
-  return count === 1 ? '1 Ch.' : `${count} Chs.`;
+// Abbreviated forms that stay grammatical for any count.
+const CHAPTER_COUNT: Record<string, string> = {
+  en: '{n} ch.',
+  fr: '{n} ch.',
+  es: '{n} cap.',
+  de: '{n} Kap.',
+  ja: '{n}話',
+  ko: '{n}화',
+  zh: '{n}话',
+  pt: '{n} cap.',
+  it: '{n} cap.',
+  ar: 'الفصول: {n}',
+  ru: '{n} гл.',
+  id: '{n} bab',
+  vi: '{n} chương',
+  tr: '{n} bölüm',
+  pl: '{n} rozdz.',
+};
+
+export function chapterCountLabel(count: number, locale: string = activeLocale()): string {
+  return (CHAPTER_COUNT[locale] ?? CHAPTER_COUNT.en).replace('{n}', String(count));
 }

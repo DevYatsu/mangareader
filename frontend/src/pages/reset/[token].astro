@@ -1,0 +1,116 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PasswordField from '../../components/PasswordField.astro';
+import { fetchMeta } from '../../lib/api';
+import { getMessages, resolveLocale } from '../../i18n';
+
+const meta = await fetchMeta(Astro.request);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+---
+
+<BaseLayout title={t.auth.resetPasswordTitle} meta={meta} centered={true}>
+  <div class="mx-auto w-full max-w-md py-4">
+    <div class="rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-8 shadow-2xl shadow-black/60">
+      <div class="mb-6">
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white">{t.auth.resetPasswordTitle}</h1>
+      </div>
+
+      <div
+        id="reset-error"
+        role="alert"
+        class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+      />
+
+      <form
+        id="reset-form"
+        class="space-y-4"
+        data-token={Astro.params.token}
+        data-resetting={t.auth.resetting}
+        data-reset-password={t.auth.resetPasswordSubmit}
+        data-err-invalid-link={t.auth.errInvalidLink}
+        data-err-weak-password={t.auth.errWeakPassword}
+        data-err-generic={t.auth.errGeneric}
+        data-unreachable={t.auth.serverUnreachable}
+      >
+        <PasswordField
+          id="reset-password"
+          label={t.auth.newPassword}
+          autocomplete="new-password"
+          minlength={8}
+          showLabel={t.auth.showPassword}
+          hideLabel={t.auth.hidePassword}
+        />
+
+        <button
+          id="reset-submit"
+          type="submit"
+          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {t.auth.resetPasswordSubmit}
+        </button>
+      </form>
+
+      <p class="mt-5 text-center text-sm text-zinc-400">
+        <a
+          href="/login"
+          class="rounded font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {t.auth.backToSignIn}
+        </a>
+      </p>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const form = document.getElementById('reset-form') as HTMLFormElement | null;
+  const errBox = document.getElementById('reset-error');
+  const submitBtn = document.getElementById('reset-submit') as HTMLButtonElement | null;
+
+  if (form && errBox && submitBtn) {
+    const strings = {
+      resetting: form.dataset.resetting || '',
+      resetPassword: form.dataset.resetPassword || '',
+      unreachable: form.dataset.unreachable || '',
+    };
+    // Server `code` values map to localised messages; the English `error`
+    // text is never displayed.
+    const errorMessages: Record<string, string> = {
+      invalid_link: form.dataset.errInvalidLink || '',
+      weak_password: form.dataset.errWeakPassword || '',
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+      submitBtn.disabled = true;
+      submitBtn.textContent = strings.resetting;
+
+      const password = (document.getElementById('reset-password') as HTMLInputElement).value;
+      const token = form.dataset.token || '';
+
+      try {
+        const res = await fetch(`/api/v1/auth/reset/${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.href = '/login?reset=1';
+          return;
+        }
+        errBox.textContent =
+          (typeof data.code === 'string' && errorMessages[data.code]) || form.dataset.errGeneric || '';
+        errBox.classList.remove('hidden');
+      } catch {
+        errBox.textContent = strings.unreachable;
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = strings.resetPassword;
+      }
+    });
+  }
+</script>

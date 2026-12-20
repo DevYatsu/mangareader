@@ -1,0 +1,188 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PasswordField from '../../components/PasswordField.astro';
+import { apiFetch, fetchMeta } from '../../lib/api';
+import { getMessages, resolveLocale } from '../../i18n';
+
+const meta = await fetchMeta(Astro.request);
+
+const locale = resolveLocale(Astro.request, meta.user?.locale);
+const t = getMessages(locale);
+
+const token = Astro.params.token ?? '';
+const res = await apiFetch<{ ok: boolean; email?: string }>(
+  `/api/v1/auth/register/${encodeURIComponent(token)}`,
+  Astro.request,
+);
+const email = res.ok && res.data?.ok && typeof res.data.email === 'string' ? res.data.email : null;
+---
+
+<BaseLayout title={t.auth.signUpTitle} meta={meta} centered={true}>
+  <div class="mx-auto w-full max-w-md py-4">
+    <div class="rounded-2xl border border-white/[0.08] bg-surface p-7 sm:p-8 shadow-2xl shadow-black/60">
+      <div class="mb-6">
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white">{t.auth.signUpTitle}</h1>
+      </div>
+
+      {email === null ? (
+        <>
+          <div
+            role="alert"
+            class="mb-5 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+          >
+            {t.auth.errInvalidLink}
+          </div>
+          <a
+            href="/register"
+            class="flex w-full items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {t.auth.backToRegister}
+          </a>
+        </>
+      ) : (
+        <>
+          <p class="mb-5 text-sm text-zinc-400">
+            {t.auth.email}: <span class="font-medium text-zinc-200">{email}</span>
+          </p>
+
+          <div
+            id="register-token-error"
+            role="alert"
+            class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+          />
+
+          <div
+            id="register-token-exists"
+            role="alert"
+            class="mb-5 hidden rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+          >
+            <p>{t.auth.errAccountExists}</p>
+            <p class="mt-2">
+              <a
+                href="/login"
+                class="rounded font-medium text-accent-text underline transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {t.auth.signInTitle}
+              </a>
+            </p>
+          </div>
+
+          <form
+            id="register-token-form"
+            class="space-y-4"
+            data-token={token}
+            data-creating={t.auth.creatingAccount}
+            data-sign-up={t.auth.signUpTitle}
+            data-err-invalid-link={t.auth.errInvalidLink}
+            data-err-account-exists={t.auth.errAccountExists}
+            data-err-invalid-name={t.auth.errInvalidName}
+            data-err-weak-password={t.auth.errWeakPassword}
+            data-err-generic={t.auth.errGeneric}
+            data-unreachable={t.auth.serverUnreachable}
+          >
+            <div class="space-y-1.5">
+              <label for="register-token-name" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                {t.auth.displayName}
+              </label>
+              <input
+                id="register-token-name"
+                name="name"
+                type="text"
+                required
+                maxlength="32"
+                autocomplete="name"
+                class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+            </div>
+
+            <PasswordField
+              id="register-token-password"
+              label={t.auth.password}
+              autocomplete="new-password"
+              minlength={8}
+              showLabel={t.auth.showPassword}
+              hideLabel={t.auth.hidePassword}
+            />
+
+            <button
+              id="register-token-submit"
+              type="submit"
+              class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {t.auth.signUpTitle}
+            </button>
+          </form>
+
+          <p class="mt-5 text-center text-sm text-zinc-400">
+            <a
+              href="/login"
+              class="rounded font-medium text-accent-text transition hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {t.auth.backToSignIn}
+            </a>
+          </p>
+        </>
+      )}
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const form = document.getElementById('register-token-form') as HTMLFormElement | null;
+  const errBox = document.getElementById('register-token-error');
+  const existsBox = document.getElementById('register-token-exists');
+  const submitBtn = document.getElementById('register-token-submit') as HTMLButtonElement | null;
+
+  if (form && errBox && existsBox && submitBtn) {
+    const strings = {
+      creating: form.dataset.creating || '',
+      signUp: form.dataset.signUp || '',
+      unreachable: form.dataset.unreachable || '',
+    };
+    // Server `code` values map to localised messages; the English `error`
+    // text is never displayed.
+    const errorMessages: Record<string, string> = {
+      invalid_link: form.dataset.errInvalidLink || '',
+      account_exists: form.dataset.errAccountExists || '',
+      invalid_name: form.dataset.errInvalidName || '',
+      weak_password: form.dataset.errWeakPassword || '',
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+      existsBox.classList.add('hidden');
+      submitBtn.disabled = true;
+      submitBtn.textContent = strings.creating;
+
+      const name = (document.getElementById('register-token-name') as HTMLInputElement).value;
+      const password = (document.getElementById('register-token-password') as HTMLInputElement).value;
+      const token = form.dataset.token || '';
+
+      try {
+        const res = await fetch(`/api/v1/auth/register/${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.href = '/';
+          return;
+        }
+        if (data.code === 'account_exists') {
+          existsBox.classList.remove('hidden');
+          return;
+        }
+        errBox.textContent =
+          (typeof data.code === 'string' && errorMessages[data.code]) || form.dataset.errGeneric || '';
+        errBox.classList.remove('hidden');
+      } catch {
+        errBox.textContent = strings.unreachable;
+        errBox.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = strings.signUp;
+      }
+    });
+  }
+</script>

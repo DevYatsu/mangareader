@@ -46,6 +46,8 @@ pub struct MetaResponse {
     pub oauth_providers: Vec<OAuthProviderDto>,
     pub user: Option<UserDto>,
     pub needs_setup: bool,
+    pub signup_mode: &'static str,
+    pub password_reset: bool,
 }
 
 #[derive(Serialize)]
@@ -70,6 +72,7 @@ pub struct ContinueDto {
 
 #[derive(Serialize)]
 pub struct RecentChapterDto {
+    pub series_id: i64,
     pub manga_id: i64,
     pub chapter_id: i64,
     pub series_title: String,
@@ -93,6 +96,8 @@ pub struct SeriesListResponse {
     pub next: Option<String>,
     pub sort: String,
     pub q: String,
+    /// Number of matches for a search; `null` when browsing (no `q`).
+    pub total: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -242,6 +247,7 @@ fn map_card(c: mangaread_core::domain::SeriesCard) -> SeriesCardDto {
 
 fn map_recent(r: mangaread_core::domain::RecentChapter) -> RecentChapterDto {
     RecentChapterDto {
+        series_id: r.series_id,
         manga_id: r.manga_id,
         chapter_id: r.chapter_id,
         series_title: r.series_title,
@@ -276,6 +282,12 @@ pub async fn meta(State(state): State<Arc<AppState>>, user: Option<AuthUser>) ->
         role: role_str(u.role).into(),
     });
     let needs_setup = mangaread_core::db::count_users(&db).unwrap_or(0) == 0;
+    let signup_mode = match crate::email::signup_mode(&db) {
+        crate::email::SignupMode::Email => "email",
+        crate::email::SignupMode::Direct => "direct",
+        crate::email::SignupMode::Closed => "closed",
+    };
+    let password_reset = crate::email::MailSettings::load(&db).is_some();
     let oauth_providers = crate::oauth::configured_providers()
         .into_iter()
         .map(|p| OAuthProviderDto {
@@ -305,6 +317,8 @@ pub async fn meta(State(state): State<Arc<AppState>>, user: Option<AuthUser>) ->
             oauth_providers,
             user: user_dto,
             needs_setup,
+            signup_mode,
+            password_reset,
         }),
     )
         .into_response()
@@ -364,24 +378,32 @@ pub async fn series_list(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let search = query.get("q").map(|s| s.trim()).unwrap_or("");
-    let sort = mangaread_core::db::BrowseSort::from_param(
-        query.get("sort").map(String::as_str).unwrap_or(""),
-    );
+    let sort_param = query.get("sort").map(String::as_str).unwrap_or("");
     let after = query.get("after").map(String::as_str);
     let db = state.db.lock().await;
 
-    let (cards, next) = if search.is_empty() {
+    let (cards, next, total, sort_echo) = if search.is_empty() {
+        let sort = mangaread_core::db::BrowseSort::from_param(sort_param);
         let page = mangaread_core::db::browse_series(&db, sort, after, 48).unwrap_or(
             mangaread_core::db::BrowsePage {
                 cards: Vec::new(),
                 next: None,
             },
         );
-        (page.cards, page.next)
+        (page.cards, page.next, None, sort.param().to_string())
     } else {
+        let sort = mangaread_core::db::SearchSort::from_param(sort_param);
+        let page = mangaread_core::db::search_series_cards_paged(&db, search, sort, after, 48)
+            .unwrap_or(mangaread_core::db::SearchPage {
+                cards: Vec::new(),
+                next: None,
+                total: 0,
+            });
         (
-            mangaread_core::db::search_series_cards(&db, search, 50).unwrap_or_default(),
-            None,
+            page.cards,
+            page.next,
+            Some(page.total),
+            sort.param().to_string(),
         )
     };
 
@@ -393,8 +415,9 @@ pub async fn series_list(
         Json(SeriesListResponse {
             cards: cards.into_iter().map(map_card).collect(),
             next,
-            sort: sort.param().into(),
+            sort: sort_echo,
             q: search.into(),
+            total,
         }),
     )
         .into_response()
@@ -472,7 +495,10 @@ pub async fn series_detail(
     Json(SeriesDetailResponse {
         id: s.id,
         title: s.title,
-        description: primary.description.clone(),
+        description: primary
+            .description
+            .as_deref()
+            .and_then(mangaread_core::domain::clean_description),
         author: primary.author.clone(),
         cover_url,
         hidden: s.hidden,
@@ -723,30 +749,46 @@ pub async fn auth_login(
     State(state): State<Arc<AppState>>,
     Json(form): Json<LoginRequest>,
 ) -> Response {
+    let email_key = format!("login_fail:{}", form.email.trim().to_lowercase());
+    const FAIL_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+    const MAX_FAILS: usize = 10;
+    if !state.rate_limiter.check(&email_key, MAX_FAILS, FAIL_WINDOW) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": "rate_limited",
+                "error": "Too many failed attempts. Please try again later."
+            })),
+        )
+            .into_response();
+    }
     let found = {
         let db = state.db.lock().await;
         match mangaread_core::db::find_user_by_email(&db, form.email.trim()) {
             Ok(u) => (u.id, u.name, u.role, u.password_hash, u.banned_at.is_some()),
             Err(_) => {
+                state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
                 return (
                     StatusCode::UNAUTHORIZED,
-                    Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),
+                    Json(serde_json::json!({ "ok": false, "code": "invalid_credentials", "error": "Invalid email or password" })),
                 )
                     .into_response();
             }
         }
     };
     if !verify_password(&form.password, &found.3) {
+        state.rate_limiter.allow(&email_key, MAX_FAILS, FAIL_WINDOW);
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "ok": false, "error": "Invalid email or password" })),
+            Json(serde_json::json!({ "ok": false, "code": "invalid_credentials", "error": "Invalid email or password" })),
         )
             .into_response();
     }
     if found.4 {
         return (
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "ok": false, "error": "This account is suspended." })),
+            Json(serde_json::json!({ "ok": false, "code": "suspended", "error": "This account is suspended." })),
         )
             .into_response();
     }
