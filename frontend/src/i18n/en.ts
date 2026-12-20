@@ -169,6 +169,42 @@ export const en = {
     dialogue: "The page or chapter you followed doesn't exist in this volume. Jump back to the catalog to keep reading.",
     backHome: 'Back to Home',
   },
+  ui: {
+    close: 'Close',
+    all: 'All',
+    loading: 'Loading...',
+    loadMore: 'Load more',
+    viewAllResults: 'View all results',
+    readMore: 'Read more',
+    showLess: 'Show less',
+    newestFirst: 'Newest first',
+    oldestFirst: 'Oldest first',
+    unread: 'Unread',
+    inProgress: 'In progress',
+    finished: 'Finished',
+    progress: 'Progress',
+    genericError: 'Something went wrong. Please try again.',
+    saved: 'Saved',
+    removed: 'Removed',
+    commentPosted: 'Comment posted',
+    passwordUpdated: 'Password updated',
+    edited: 'edited',
+    spoiler: 'Spoiler',
+    seriesCommentPlaceholder: 'Share your thoughts on this series...',
+    joinSeriesDiscussion: 'to join the series discussion.',
+    previousPage: 'Previous page',
+    nextPage: 'Next page',
+    previousChapter: 'Previous chapter',
+    nextChapter: 'Next chapter',
+    previousItem: 'Previous',
+    nextItem: 'Next',
+    toggleControls: 'Toggle reader controls',
+    menu: 'Menu',
+    chapterNotFound: 'Chapter not found',
+    syncStarted: 'Sync started',
+    syncSlow: 'This is taking longer than usual.',
+    noMatches: 'No matches',
+  },
   admin: {
     overview: 'Overview',
     branding: 'Branding',
@@ -197,5 +233,6 @@ export type Messages = {
   auth: Record<keyof typeof en.auth, string>;
   settings: Record<keyof typeof en.settings, string>;
   notFound: Record<keyof typeof en.notFound, string>;
+  ui: Record<keyof typeof en.ui, string>;
   admin: Record<keyof typeof en.admin, string>;
 };

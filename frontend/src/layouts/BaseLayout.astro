@@ -96,6 +96,8 @@ const t = getMessages(locale);
 
     <Footer siteTitle={meta.site_title} tagline={meta.tagline} t={t} />
 
+    <script id="ui-messages" type="application/json" is:inline set:html={JSON.stringify(t.ui)} />
+
     <div
       id="toast-root"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"
