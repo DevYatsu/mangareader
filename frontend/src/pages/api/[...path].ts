@@ -13,6 +13,8 @@ async function proxy(context: Parameters<APIRoute>[0], prefix: string): Promise<
     if (lower === 'host' || lower === 'connection' || lower === 'content-length') continue;
     headers.set(k, v);
   }
+  // The backend rate-limits per visitor; behind a reverse proxy the header is already there.
+  if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', context.clientAddress);
 
   const init: RequestInit = {
     method: context.request.method,

@@ -189,6 +189,7 @@ export const de: Messages = {
     errInvalidLink: 'Dieser Link ist ungültig oder abgelaufen.',
     errAccountExists: 'Ein Konto mit dieser E-Mail existiert bereits.',
     errEmailNotConfigured: 'Das Zurücksetzen des Passworts ist derzeit nicht verfügbar.',
+    errSuspended: 'Dieses Konto ist gesperrt.',
     errGeneric: 'Etwas ist schiefgelaufen. Bitte versuche es erneut.',
   },
   settings: {

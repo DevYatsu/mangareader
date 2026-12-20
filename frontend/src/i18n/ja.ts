@@ -189,6 +189,7 @@ export const ja: Messages = {
     errInvalidLink: 'このリンクは無効または期限切れです。',
     errAccountExists: 'このメールアドレスのアカウントは既に存在します。',
     errEmailNotConfigured: 'パスワードの再設定は現在利用できません。',
+    errSuspended: 'このアカウントは停止されています。',
     errGeneric: 'エラーが発生しました。もう一度お試しください。',
   },
   settings: {

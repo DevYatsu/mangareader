@@ -189,6 +189,7 @@ export const es: Messages = {
     errInvalidLink: 'Este enlace no es válido o ha caducado.',
     errAccountExists: 'Ya existe una cuenta con este correo.',
     errEmailNotConfigured: 'El restablecimiento de contraseña no está disponible ahora.',
+    errSuspended: 'Esta cuenta está suspendida.',
     errGeneric: 'Algo salió mal. Inténtalo de nuevo.',
   },
   settings: {

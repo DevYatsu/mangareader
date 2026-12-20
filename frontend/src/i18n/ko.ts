@@ -189,6 +189,7 @@ export const ko: Messages = {
     errInvalidLink: '이 링크가 유효하지 않거나 만료되었습니다.',
     errAccountExists: '이 이메일로 이미 계정이 존재합니다.',
     errEmailNotConfigured: '현재 비밀번호 재설정을 사용할 수 없습니다.',
+    errSuspended: '이 계정은 정지되었습니다.',
     errGeneric: '문제가 발생했습니다. 다시 시도해 주세요.',
   },
   settings: {

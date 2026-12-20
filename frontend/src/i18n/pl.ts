@@ -189,6 +189,7 @@ export const pl: Messages = {
     errInvalidLink: 'Ten link jest nieprawidłowy lub wygasł.',
     errAccountExists: 'Konto z tym adresem e-mail już istnieje.',
     errEmailNotConfigured: 'Resetowanie hasła nie jest obecnie dostępne.',
+    errSuspended: 'To konto jest zawieszone.',
     errGeneric: 'Coś poszło nie tak. Spróbuj ponownie.',
   },
   settings: {

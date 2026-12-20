@@ -189,6 +189,7 @@ export const zh: Messages = {
     errInvalidLink: '此链接无效或已过期。',
     errAccountExists: '该邮箱已存在账户。',
     errEmailNotConfigured: '当前无法重置密码。',
+    errSuspended: '此账户已被停用。',
     errGeneric: '出现错误，请重试。',
   },
   settings: {

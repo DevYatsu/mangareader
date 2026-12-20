@@ -187,6 +187,7 @@ export const en = {
     errInvalidLink: 'This link is invalid or has expired.',
     errAccountExists: 'An account with this email already exists.',
     errEmailNotConfigured: 'Password reset is not available right now.',
+    errSuspended: 'This account is suspended.',
     errGeneric: 'Something went wrong. Please try again.',
   },
   settings: {

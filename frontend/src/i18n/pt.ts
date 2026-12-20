@@ -189,6 +189,7 @@ export const pt: Messages = {
     errInvalidLink: 'Este link é inválido ou expirou.',
     errAccountExists: 'Já existe uma conta com este email.',
     errEmailNotConfigured: 'A redefinição de senha não está disponível no momento.',
+    errSuspended: 'Esta conta está suspensa.',
     errGeneric: 'Algo deu errado. Tente novamente.',
   },
   settings: {

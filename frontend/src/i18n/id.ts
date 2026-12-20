@@ -189,6 +189,7 @@ export const id: Messages = {
     errInvalidLink: 'Tautan ini tidak valid atau sudah kedaluwarsa.',
     errAccountExists: 'Akun dengan email ini sudah ada.',
     errEmailNotConfigured: 'Pengaturan ulang kata sandi tidak tersedia saat ini.',
+    errSuspended: 'Akun ini ditangguhkan.',
     errGeneric: 'Terjadi kesalahan. Coba lagi.',
   },
   settings: {

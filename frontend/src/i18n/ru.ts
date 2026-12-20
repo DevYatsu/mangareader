@@ -189,6 +189,7 @@ export const ru: Messages = {
     errInvalidLink: 'Эта ссылка недействительна или устарела.',
     errAccountExists: 'Аккаунт с таким email уже существует.',
     errEmailNotConfigured: 'Сброс пароля сейчас недоступен.',
+    errSuspended: 'Эта учётная запись заблокирована.',
     errGeneric: 'Что-то пошло не так. Попробуйте ещё раз.',
   },
   settings: {

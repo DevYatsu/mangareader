@@ -189,6 +189,7 @@ export const ar: Messages = {
     errInvalidLink: 'هذا الرابط غير صالح أو منتهي الصلاحية.',
     errAccountExists: 'يوجد حساب بالفعل بهذا البريد الإلكتروني.',
     errEmailNotConfigured: 'إعادة تعيين كلمة المرور غير متاحة حالياً.',
+    errSuspended: 'هذا الحساب موقوف.',
     errGeneric: 'حدث خطأ ما. حاول مرة أخرى.',
   },
   settings: {

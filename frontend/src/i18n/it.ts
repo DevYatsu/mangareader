@@ -189,6 +189,7 @@ export const it: Messages = {
     errInvalidLink: 'Questo link non è valido o è scaduto.',
     errAccountExists: 'Esiste già un account con questa email.',
     errEmailNotConfigured: 'La reimpostazione della password non è disponibile al momento.',
+    errSuspended: 'Questo account è sospeso.',
     errGeneric: 'Qualcosa è andato storto. Riprova.',
   },
   settings: {

@@ -189,6 +189,7 @@ export const tr: Messages = {
     errInvalidLink: 'Bu bağlantı geçersiz veya süresi dolmuş.',
     errAccountExists: 'Bu e-postayla bir hesap zaten var.',
     errEmailNotConfigured: 'Şifre sıfırlama şu anda kullanılamıyor.',
+    errSuspended: 'Bu hesap askıya alındı.',
     errGeneric: 'Bir hata oluştu. Lütfen tekrar deneyin.',
   },
   settings: {

@@ -189,6 +189,7 @@ export const vi: Messages = {
     errInvalidLink: 'Liên kết này không hợp lệ hoặc đã hết hạn.',
     errAccountExists: 'Đã có tài khoản với email này.',
     errEmailNotConfigured: 'Đặt lại mật khẩu hiện không khả dụng.',
+    errSuspended: 'Tài khoản này đã bị tạm khóa.',
     errGeneric: 'Đã có lỗi xảy ra. Vui lòng thử lại.',
   },
   settings: {
