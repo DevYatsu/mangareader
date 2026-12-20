@@ -70,6 +70,7 @@ pub struct ContinueDto {
 
 #[derive(Serialize)]
 pub struct RecentChapterDto {
+    pub series_id: i64,
     pub manga_id: i64,
     pub chapter_id: i64,
     pub series_title: String,
@@ -242,6 +243,7 @@ fn map_card(c: mangaread_core::domain::SeriesCard) -> SeriesCardDto {
 
 fn map_recent(r: mangaread_core::domain::RecentChapter) -> RecentChapterDto {
     RecentChapterDto {
+        series_id: r.series_id,
         manga_id: r.manga_id,
         chapter_id: r.chapter_id,
         series_title: r.series_title,

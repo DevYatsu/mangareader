@@ -42,6 +42,7 @@ export interface ContinueDto {
 }
 
 export interface RecentChapterDto {
+  series_id: number;
   manga_id: number;
   chapter_id: number;
   series_title: string;

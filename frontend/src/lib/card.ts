@@ -1,3 +1,7 @@
+import { escapeHtml } from './dom';
+
+export { escapeHtml };
+
 export interface CardData {
   href: string;
   title: string;
@@ -6,15 +10,6 @@ export interface CardData {
   subtitle?: string | null;
   progressPercent?: number | null;
   eager?: boolean;
-}
-
-export function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 /** One card markup for server pages and client-rendered grids. All input is escaped here. */
