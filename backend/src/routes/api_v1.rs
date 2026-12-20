@@ -96,6 +96,8 @@ pub struct SeriesListResponse {
     pub next: Option<String>,
     pub sort: String,
     pub q: String,
+    /// Number of matches for a search; `null` when browsing (no `q`).
+    pub total: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -376,24 +378,32 @@ pub async fn series_list(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let search = query.get("q").map(|s| s.trim()).unwrap_or("");
-    let sort = mangaread_core::db::BrowseSort::from_param(
-        query.get("sort").map(String::as_str).unwrap_or(""),
-    );
+    let sort_param = query.get("sort").map(String::as_str).unwrap_or("");
     let after = query.get("after").map(String::as_str);
     let db = state.db.lock().await;
 
-    let (cards, next) = if search.is_empty() {
+    let (cards, next, total, sort_echo) = if search.is_empty() {
+        let sort = mangaread_core::db::BrowseSort::from_param(sort_param);
         let page = mangaread_core::db::browse_series(&db, sort, after, 48).unwrap_or(
             mangaread_core::db::BrowsePage {
                 cards: Vec::new(),
                 next: None,
             },
         );
-        (page.cards, page.next)
+        (page.cards, page.next, None, sort.param().to_string())
     } else {
+        let sort = mangaread_core::db::SearchSort::from_param(sort_param);
+        let page = mangaread_core::db::search_series_cards_paged(&db, search, sort, after, 48)
+            .unwrap_or(mangaread_core::db::SearchPage {
+                cards: Vec::new(),
+                next: None,
+                total: 0,
+            });
         (
-            mangaread_core::db::search_series_cards(&db, search, 50).unwrap_or_default(),
-            None,
+            page.cards,
+            page.next,
+            Some(page.total),
+            sort.param().to_string(),
         )
     };
 
@@ -405,8 +415,9 @@ pub async fn series_list(
         Json(SeriesListResponse {
             cards: cards.into_iter().map(map_card).collect(),
             next,
-            sort: sort.param().into(),
+            sort: sort_echo,
             q: search.into(),
+            total,
         }),
     )
         .into_response()
@@ -484,7 +495,10 @@ pub async fn series_detail(
     Json(SeriesDetailResponse {
         id: s.id,
         title: s.title,
-        description: primary.description.clone(),
+        description: primary
+            .description
+            .as_deref()
+            .and_then(mangaread_core::domain::clean_description),
         author: primary.author.clone(),
         cover_url,
         hidden: s.hidden,

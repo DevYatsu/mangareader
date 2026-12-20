@@ -26,6 +26,85 @@ fn now_utc_string() -> String {
         .expect("UTC timestamp formats")
 }
 
+/// Whether `s` is a valid `YYYY-MM-DD HH:MM:SS` timestamp.
+fn is_sqlite_timestamp(s: &str) -> bool {
+    if s.len() != 19 {
+        return false;
+    }
+    let chars: Vec<char> = s.chars().collect();
+    // Positions: 0-3 year, 4 '-', 5-6 month, 7 '-', 8-9 day,
+    // 10 ' ', 11-12 hour, 13 ':', 14-15 minute, 16 ':', 17-18 second
+    for (i, c) in chars.iter().enumerate() {
+        match i {
+            4 | 7 => {
+                if *c != '-' {
+                    return false;
+                }
+            }
+            10 => {
+                if *c != ' ' {
+                    return false;
+                }
+            }
+            13 | 16 => {
+                if *c != ':' {
+                    return false;
+                }
+            }
+            _ => {
+                if !c.is_ascii_digit() {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Convert ISO 8601 (`YYYY-MM-DDTHH:MM:SS(.sss)?Z`) to SQLite format.
+/// Returns `None` for anything else.
+fn iso_to_sqlite(s: &str) -> Option<String> {
+    if !s.ends_with('Z') {
+        return None;
+    }
+    let without_z = &s[..s.len() - 1];
+    if without_z.len() < 19 || without_z.chars().nth(10) != Some('T') {
+        return None;
+    }
+    let with_space = without_z.replacen('T', " ", 1);
+    // Strip fractional seconds if present
+    let result = match with_space.find('.') {
+        Some(dot_pos) => with_space[..dot_pos].to_string(),
+        None => with_space,
+    };
+    if is_sqlite_timestamp(&result) {
+        Some(result)
+    } else {
+        None
+    }
+}
+
+/// Normalise a timestamp to `YYYY-MM-DD HH:MM:SS` UTC.
+/// Accepts the SQLite format and ISO 8601 (e.g. `2026-12-20T16:26:55.758Z`).
+/// Clamps future timestamps to now. Returns `Err(())` for anything else.
+fn normalize_timestamp(input: &str) -> Result<String, ()> {
+    let input = input.trim();
+    let normalized = if is_sqlite_timestamp(input) {
+        input.to_string()
+    } else if let Some(iso) = iso_to_sqlite(input) {
+        iso
+    } else {
+        return Err(());
+    };
+    // String comparison works for this format (lexicographic = chronological).
+    let now = now_utc_string();
+    if normalized > now {
+        Ok(now)
+    } else {
+        Ok(normalized)
+    }
+}
+
 fn ok() -> Response {
     Json(serde_json::json!({"ok": true})).into_response()
 }
@@ -106,6 +185,9 @@ struct ChapterProgress {
     page: i64,
     status: String,
     updated_at: String,
+    /// The chapter's number, so the series page can match progress
+    /// saved on another source's copy of the same chapter.
+    number: f64,
 }
 
 /// GET /api/progress?series_id=1 → `{"chapters":{"<id>":{...}}}`.
@@ -129,6 +211,7 @@ pub async fn get_progress(
                             page: p.page,
                             status: p.status,
                             updated_at: p.updated_at,
+                            number: p.number,
                         },
                     )
                 })
@@ -213,65 +296,111 @@ pub struct MigrateRequest {
     pub progress: Vec<MigrateProgress>,
 }
 
-/// POST /api/migrate: union bookmarks (insert-or-ignore), upsert progress
-/// with the same last-write-wins rule as live writes.
+/// POST /api/migrate: union bookmarks (insert-or-ignore, preserving shelves),
+/// upsert progress with the same last-write-wins rule as live writes.
 ///
-/// All-or-nothing: the whole body runs in a single SQLite transaction, so a
-/// mid-batch failure (e.g. a bookmark FK on an unknown series) rolls back
-/// every row instead of leaving partial state.
+/// Tolerant: rows whose series or chapter no longer exists are skipped,
+/// not fatal. The transaction is kept for real database errors.
+/// `updated_at` accepts `YYYY-MM-DD HH:MM:SS` or ISO 8601, is normalised,
+/// and future timestamps are clamped to now. Requests are limited to
+/// 2000 bookmarks and 2000 progress rows.
 pub async fn post_migrate(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Json(body): Json<MigrateRequest>,
 ) -> Response {
-    let n_bookmarks = body.bookmarks.len();
-    let n_progress = body.progress.len();
+    const MAX_ROWS: usize = 2000;
+    if body.bookmarks.len() > MAX_ROWS || body.progress.len() > MAX_ROWS {
+        return bad_request("too many rows (max 2000 bookmarks, 2000 progress)");
+    }
     for p in &body.progress {
         if let Some(resp) = validate_progress(p.page, &p.status) {
             return resp;
         }
     }
-    // One guard for the whole migrate (transaction requires it). Only fast
-    // local SQL runs under the guard — no hashing or slow work.
+    // Normalise timestamps up front; reject anything unparseable.
+    let mut progress_rows: Vec<(i64, i64, String, String)> = Vec::new();
+    for p in &body.progress {
+        match normalize_timestamp(&p.updated_at) {
+            Ok(ts) => progress_rows.push((p.chapter_id, p.page, p.status.clone(), ts)),
+            Err(()) => return bad_request("invalid updated_at format"),
+        }
+    }
+
     let mut conn = state.db.lock().await;
     let tx = match conn.transaction() {
         Ok(tx) => tx,
         Err(e) => return db_error(e),
     };
-    let applied: Result<(), mangaread_core::error::Error> = (|| {
-        for series_id in &body.bookmarks {
-            db::set_bookmark(&tx, user.id, *series_id, true)?;
+
+    let mut imported_bookmarks = 0usize;
+    let mut imported_progress = 0usize;
+
+    // Import bookmarks: skip unknown series, preserve existing shelves.
+    for series_id in &body.bookmarks {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM series WHERE id = ?1)",
+                rusqlite::params![series_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !exists {
+            continue;
         }
-        for p in &body.progress {
-            db::upsert_progress(
-                &tx,
-                &Progress {
-                    user_id: user.id,
-                    chapter_id: p.chapter_id,
-                    page: p.page,
-                    status: p.status.clone(),
-                    updated_at: p.updated_at.clone(),
-                },
-            )?;
+        // INSERT OR IGNORE: an existing bookmark keeps its shelf.
+        match tx.execute(
+            "INSERT OR IGNORE INTO bookmarks (user_id, series_id) VALUES (?1, ?2)",
+            rusqlite::params![user.id, series_id],
+        ) {
+            Ok(_) => imported_bookmarks += 1,
+            Err(e) => return db_error(e),
         }
-        Ok(())
-    })();
-    // `tx` drops uncommitted on this path, rolling back partial rows.
-    if let Err(e) = applied {
-        return db_error(e);
     }
-    match tx.commit() {
-        Ok(()) => {
-            Json(serde_json::json!({"ok": true, "bookmarks": n_bookmarks, "progress": n_progress}))
-                .into_response()
+
+    // Import progress: skip unknown chapters, upsert with normalised time.
+    for (chapter_id, page, status, updated_at) in progress_rows {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chapters WHERE id = ?1)",
+                rusqlite::params![chapter_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !exists {
+            continue;
         }
+        match db::upsert_progress(
+            &tx,
+            &Progress {
+                user_id: user.id,
+                chapter_id,
+                page,
+                status,
+                updated_at,
+            },
+        ) {
+            Ok(()) => imported_progress += 1,
+            Err(e) => return db_error(e),
+        }
+    }
+
+    match tx.commit() {
+        Ok(()) => Json(serde_json::json!({
+            "ok": true,
+            "bookmarks": imported_bookmarks,
+            "progress": imported_progress
+        }))
+        .into_response(),
         Err(e) => db_error(e),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_status, validate_progress};
+    use super::{
+        is_sqlite_timestamp, iso_to_sqlite, normalize_timestamp, valid_status, validate_progress,
+    };
 
     #[test]
     fn progress_validation_rejects_bad_status_and_page() {
@@ -283,5 +412,134 @@ mod tests {
         assert!(validate_progress(0, "started").is_some());
         assert!(validate_progress(-1, "finished").is_some());
         assert!(validate_progress(1, "bogus").is_some());
+    }
+
+    #[test]
+    fn timestamp_validation_and_normalisation() {
+        // SQLite format accepted as-is
+        assert!(is_sqlite_timestamp("2026-12-20 16:26:55"));
+        assert_eq!(
+            normalize_timestamp("2020-01-01 12:00:00").unwrap(),
+            "2020-01-01 12:00:00"
+        );
+        // ISO 8601 converted
+        assert_eq!(
+            iso_to_sqlite("2020-01-01T12:00:00Z").unwrap(),
+            "2020-01-01 12:00:00"
+        );
+        assert_eq!(
+            iso_to_sqlite("2020-01-01T12:00:00.758Z").unwrap(),
+            "2020-01-01 12:00:00"
+        );
+        assert_eq!(
+            normalize_timestamp("2020-01-01T12:00:00.758Z").unwrap(),
+            "2020-01-01 12:00:00"
+        );
+        // Invalid formats rejected
+        assert!(normalize_timestamp("not a date").is_err());
+        assert!(normalize_timestamp("2026/12/20 16:26:55").is_err());
+        assert!(normalize_timestamp("").is_err());
+        // Future timestamps clamped to now
+        let future = normalize_timestamp("2099-12-31 23:59:59").unwrap();
+        let now = super::now_utc_string();
+        assert!(future <= now, "future clamped to now: {future} <= {now}");
+    }
+
+    #[tokio::test]
+    async fn migrate_skips_unknown_ids_and_preserves_shelf() {
+        let (app, _admin_cookie) = crate::test_support::app_with_admin().await;
+        let (sid, cid) = {
+            let db = app.state.db.lock().await;
+            let sid = mangaread_core::db::insert_series(&db, "Test Series").unwrap();
+            db.execute(
+                "INSERT INTO manga (source, source_id, title, detail_url, series_id)
+                 VALUES ('src', 'test', 'Test', 'u', ?1)",
+                [sid],
+            )
+            .unwrap();
+            let mid = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO chapters (manga_id, source_id, number, url) VALUES (?1, '1', 1.0, 'u')",
+                [mid],
+            )
+            .unwrap();
+            let cid = db.last_insert_rowid();
+            (sid, cid)
+        };
+        let (user_id, cookie) = app.member("reader@example.com").await;
+
+        // Set a shelf on an existing series, then migrate a bookmark for it
+        {
+            let db = app.state.db.lock().await;
+            mangaread_core::db::set_shelf(
+                &db,
+                user_id,
+                sid,
+                mangaread_core::domain::Shelf::Completed,
+            )
+            .unwrap();
+        }
+
+        let body = serde_json::json!({
+            "bookmarks": [sid, 9999],
+            "progress": [
+                {"chapter_id": cid, "page": 5, "status": "started", "updated_at": "2020-01-01T12:00:00.758Z"},
+                {"chapter_id": 8888, "page": 1, "status": "started", "updated_at": "2020-01-01 12:00:00"}
+            ]
+        });
+        let res = app.post_json("/api/migrate", body, Some(&cookie)).await;
+        assert_eq!(res.status, 200);
+        let json: serde_json::Value = serde_json::from_str(&res.body).unwrap();
+        assert_eq!(json["ok"], true);
+        assert_eq!(
+            json["bookmarks"], 1,
+            "one valid bookmark imported, unknown skipped"
+        );
+        assert_eq!(
+            json["progress"], 1,
+            "one valid progress imported, unknown skipped"
+        );
+
+        // Shelf preserved (was Completed, migrate must not change it)
+        {
+            let db = app.state.db.lock().await;
+            let shelf = mangaread_core::db::get_shelf(&db, user_id, sid).unwrap();
+            assert_eq!(shelf, Some(mangaread_core::domain::Shelf::Completed));
+        }
+
+        // Progress imported with normalised timestamp
+        {
+            let db = app.state.db.lock().await;
+            let updated_at: String = db
+                .query_row(
+                    "SELECT updated_at FROM progress WHERE user_id = ?1 AND chapter_id = ?2",
+                    rusqlite::params![user_id, cid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(updated_at, "2020-01-01 12:00:00");
+        }
+    }
+
+    #[tokio::test]
+    async fn migrate_rejects_invalid_timestamp_and_excess_rows() {
+        let (app, cookie) = crate::test_support::app_with_admin().await;
+        let (_uid, _) = app.member("reader@example.com").await;
+
+        // Invalid timestamp → 400
+        let body = serde_json::json!({
+            "progress": [
+                {"chapter_id": 1, "page": 1, "status": "started", "updated_at": "garbage"}
+            ]
+        });
+        let res = app.post_json("/api/migrate", body, Some(&cookie)).await;
+        assert_eq!(res.status, 400);
+
+        // Too many rows → 400
+        let body = serde_json::json!({
+            "bookmarks": vec![1; 2001]
+        });
+        let res = app.post_json("/api/migrate", body, Some(&cookie)).await;
+        assert_eq!(res.status, 400);
     }
 }
