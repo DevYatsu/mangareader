@@ -12,12 +12,12 @@ const t = getMessages(locale);
 <BaseLayout title={t.notFound.title} meta={meta} centered={true}>
   <div class="relative mx-auto w-full max-w-3xl py-4">
     <!-- Subtle radial manga speedlines behind the page -->
-    <div class="manga-speedlines pointer-events-none absolute -inset-10 opacity-45" aria-hidden="true" />
+    <div class="manga-speedlines pointer-events-none absolute inset-x-0 -inset-y-10 opacity-45" aria-hidden="true" />
 
     <!-- 3-Panel Manga Page Layout (Koma Grid) -->
     <div class="animate-koma-reveal relative overflow-hidden rounded-2xl border-2 border-white/20 bg-obsidian p-4 sm:p-6 shadow-2xl shadow-black/80">
       <!-- Page header margin like a printed manga tankobon -->
-      <div class="mb-3 flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-zinc-500">
+      <div class="mb-3 flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-zinc-400">
         <span>CH. 404</span>
         <span>{t.notFound.pageMissing}</span>
       </div>
@@ -92,15 +92,16 @@ const t = getMessages(locale);
             <div class="flex flex-wrap items-center gap-3 shrink-0">
               <a
                 href="/"
-                class="koma-frame inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-accent-fg"
+                class="koma-frame inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {t.notFound.backHome}
               </a>
               <a
                 href="/series"
-                class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-white/[0.08]"
+                class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-white/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                {t.series.browseTitle} &rarr;
+                {t.series.browseTitle}
+                <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
               </a>
             </div>
           </div>

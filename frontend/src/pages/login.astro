@@ -47,8 +47,8 @@ if (meta.user) {
             name="email"
             type="email"
             required
-            autocomplete="email"
-            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            autocomplete="username"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
           />
         </div>
 
@@ -62,7 +62,7 @@ if (meta.user) {
             type="password"
             required
             autocomplete="current-password"
-            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
+            class="w-full rounded-xl border border-white/10 bg-obsidian px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-soft"
           />
         </div>
 
@@ -71,7 +71,7 @@ if (meta.user) {
             id="login-remember"
             type="checkbox"
             checked
-            class="rounded border-white/20 bg-surface accent-accent"
+            class="rounded border-white/20 bg-surface accent-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
           {t.auth.rememberMe}
         </label>
@@ -79,7 +79,7 @@ if (meta.user) {
         <button
           id="login-submit"
           type="submit"
-          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+          class="w-full rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-lg transition hover:bg-accent-hover disabled:opacity-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {t.auth.signInTitle}
         </button>
@@ -107,6 +107,19 @@ if (meta.user) {
   const submitBtn = document.getElementById('login-submit') as HTMLButtonElement | null;
 
   if (form && errBox && submitBtn) {
+    // Accept ?next= only for same-origin absolute paths (no protocol-relative or backslash tricks).
+    const safeNextPath = (): string | null => {
+      const next = new URLSearchParams(window.location.search).get('next');
+      if (!next || !next.startsWith('/')) return null;
+      if (next.startsWith('//') || next.startsWith('/\\')) return null;
+      try {
+        if (new URL(next, window.location.origin).origin !== window.location.origin) return null;
+      } catch {
+        return null;
+      }
+      return next;
+    };
+
     const strings = {
       signingIn: form.dataset.signingIn || '',
       invalid: form.dataset.invalid || '',
@@ -131,7 +144,7 @@ if (meta.user) {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
-          window.location.href = '/';
+          window.location.href = safeNextPath() ?? '/';
           return;
         }
         errBox.textContent = data.error || strings.invalid;
