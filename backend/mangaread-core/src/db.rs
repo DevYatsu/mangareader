@@ -2066,7 +2066,8 @@ pub fn find_user_by_id(conn: &Connection, id: i64) -> Result<User, Error> {
 /// Find a user by email. `NotFound` when missing.
 pub fn find_user_by_email(conn: &Connection, email: &str) -> Result<User, Error> {
     conn.query_row(
-        "SELECT id, name, email, password_hash, role, locale, created_at, banned_at FROM users WHERE email = ?1",
+        "SELECT id, name, email, password_hash, role, locale, created_at, banned_at FROM users WHERE email = ?1 COLLATE NOCASE
+         ORDER BY email = ?1 DESC LIMIT 1",
         rusqlite::params![email],
         map_user_row,
     )
@@ -2775,6 +2776,13 @@ mod tests {
             hits.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
             ["Beta"]
         );
+    }
+
+    #[test]
+    fn find_user_by_email_ignores_case() {
+        let conn = mem();
+        let id = create_user(&conn, &new_user("reader@x.io", Role::Member)).unwrap();
+        assert_eq!(find_user_by_email(&conn, "Reader@X.io").unwrap().id, id);
     }
 
     #[test]
