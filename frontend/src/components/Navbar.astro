@@ -19,6 +19,7 @@ const links = siteConfig.navLinks;
 
 const navLabel = (key: string) =>
   key === 'series' ? t.nav.browse : key === 'library' ? t.nav.library : key;
+const loginHref = Astro.url.pathname === '/login' ? '/login' : `/login?next=${encodeURIComponent(Astro.url.pathname)}`;
 ---
 
 <header class="sticky top-0 z-40 border-b border-white/[0.06] bg-obsidian/85 backdrop-blur-xl">
@@ -174,7 +175,7 @@ const navLabel = (key: string) =>
             </svg>
           </a>
           <a
-            href="/login"
+            href={loginHref}
             class="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-semibold text-accent-fg shadow-md transition hover:bg-accent-hover active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
@@ -271,7 +272,7 @@ const navLabel = (key: string) =>
             {t.nav.settings}
           </a>
           <a
-            href="/login"
+            href={loginHref}
             class="rounded-xl bg-accent px-3.5 py-2.5 text-center text-sm font-semibold text-accent-fg hover:bg-accent-hover focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t.nav.signIn}
@@ -285,6 +286,7 @@ const navLabel = (key: string) =>
 <script>
   import { ui } from '../lib/ui';
   import { escapeHtml } from '../lib/card';
+  import { chapterCountLabel } from '../lib/time';
 
   const menuBtn = document.getElementById('mobile-menu-btn');
   const menuPanel = document.getElementById('mobile-menu-panel');
@@ -390,7 +392,7 @@ const navLabel = (key: string) =>
                     }
                     <div class="min-w-0 flex-1">
                       <p class="truncate text-sm font-medium text-zinc-100">${escapeHtml(s.title)}</p>
-                      <p class="text-[11px] text-zinc-400 tabular-nums">${s.chapter_count} ${s.chapter_count === 1 ? 'Ch.' : 'Chs.'}</p>
+                      <p class="text-[11px] text-zinc-400 tabular-nums">${escapeHtml(chapterCountLabel(s.chapter_count))}</p>
                     </div>
                   </a>
                 `,
@@ -399,7 +401,7 @@ const navLabel = (key: string) =>
             navSearchResults.innerHTML = `
               ${rows}
               <a href="/series?q=${encodeURIComponent(q)}" role="option" id="nav-search-option-${cards.length}" aria-selected="false" class="block bg-surface/60 px-3 py-2 text-center text-xs font-semibold text-accent hover:bg-surface">
-                ${escapeHtml(ui.viewAllResults)} &rarr;
+                ${escapeHtml(ui.viewAllResults)} <span class="inline-block rtl:-scale-x-100" aria-hidden="true">&rarr;</span>
               </a>
             `;
           }
