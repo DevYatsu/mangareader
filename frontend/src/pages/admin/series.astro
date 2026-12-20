@@ -1,10 +1,15 @@
 ---
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { apiFetch, fetchMeta } from '../../lib/api';
+import { resolveLocale, getMessages } from '../../i18n';
 
 const meta = await fetchMeta(Astro.request);
-if (!meta.user) return Astro.redirect('/login');
+if (!meta.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
 if (meta.user.role !== 'admin') return Astro.redirect('/');
+
+const locale = resolveLocale(Astro.request, meta.user.locale);
+const t = getMessages(locale);
+const adminCatalogJson = JSON.stringify(t.adminCatalog).replace(/</g, '\\u003c');
 
 const q = Astro.url.searchParams.get('q')?.trim() || '';
 const filter = Astro.url.searchParams.get('filter')?.trim() || 'all';
@@ -26,20 +31,20 @@ if (filter === 'visible') rows = rows.filter((s) => !s.hidden);
 if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
 ---
 
-<AdminLayout title="Series" meta={meta} activeTab="series">
+<AdminLayout title={t.admin.series} meta={meta} activeTab="series">
   <form slot="actions" method="get" action="/admin/series" class="flex items-center gap-2">
     <input type="hidden" name="filter" value={filter} />
-    <label for="series-search" class="sr-only">Search series by title</label>
+    <label for="series-search" class="sr-only">{t.adminCatalog.searchAria}</label>
     <input
       id="series-search"
       type="search"
       name="q"
       value={q}
-      placeholder="Series title"
+      placeholder={t.adminCatalog.searchPlaceholder}
       class="w-40 rounded-lg border border-white/10 bg-obsidian px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-accent focus:outline-none sm:w-56"
     />
     <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
-      Search
+      {t.series.searchBtn}
     </button>
   </form>
 
@@ -56,23 +61,23 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                 : 'text-zinc-400 hover:text-zinc-100',
             ]}
           >
-            {f === 'all' ? 'All' : f === 'visible' ? 'Visible' : 'Hidden'}
+            {f === 'all' ? t.ui.all : f === 'visible' ? t.adminCatalog.filterVisible : t.adminCatalog.filterHidden}
           </a>
         ))}
       </div>
       <div class="flex items-center gap-3">
-        <p class="text-xs font-medium text-zinc-500 tabular-nums">{rows.length} series shown</p>
+        <p class="text-xs font-medium text-zinc-500 tabular-nums">{t.adminCatalog.seriesShown.replace('{n}', String(rows.length))}</p>
         {(q || filter !== 'all') && (
-          <a href="/admin/series" class="text-xs font-medium text-accent hover:underline">Clear filters</a>
+          <a href="/admin/series" class="text-xs font-medium text-accent hover:underline">{t.adminCatalog.clearFilters}</a>
         )}
       </div>
     </div>
 
     {rows.length === 0 ? (
       <div class="rounded-xl border border-dashed border-white/10 bg-surface p-10 text-center">
-        <h2 class="text-sm font-semibold text-white">No series found</h2>
-        <p class="mt-2 text-sm text-zinc-400">Try a different title or clear the filters.</p>
-        <a href="/admin/series" class="mt-4 inline-block text-sm font-medium text-accent hover:underline">Clear filters</a>
+        <h2 class="text-sm font-semibold text-white">{t.adminCatalog.noSeriesFound}</h2>
+        <p class="mt-2 text-sm text-zinc-400">{t.adminCatalog.noSeriesHint}</p>
+        <a href="/admin/series" class="mt-4 inline-block text-sm font-medium text-accent hover:underline">{t.adminCatalog.clearFilters}</a>
       </div>
     ) : (
       <div class="grid gap-3">
@@ -102,21 +107,21 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                   <a href={`/series/${s.id}`} class="truncate text-sm font-semibold text-white transition-colors hover:text-accent">{s.title}</a>
                   <span class="font-mono text-xs text-zinc-500 tabular-nums">#{s.id}</span>
                   {s.hidden ? (
-                    <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">Hidden</span>
+                    <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">{t.adminCatalog.filterHidden}</span>
                   ) : (
-                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">Visible</span>
+                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">{t.adminCatalog.filterVisible}</span>
                   )}
                   {s.title_locked && (
-                    <span class="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs font-medium text-zinc-400">Title locked</span>
+                    <span class="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs font-medium text-zinc-400">{t.adminCatalog.badgeTitleLocked}</span>
                   )}
                 </div>
                 <dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                   <div class="flex gap-1.5">
-                    <dt class="text-zinc-500">Chapters</dt>
+                    <dt class="text-zinc-500">{t.series.chaptersHeading}</dt>
                     <dd class="font-medium text-zinc-300 tabular-nums">{s.chapter_count}</dd>
                   </div>
                   <div class="flex gap-1.5">
-                    <dt class="text-zinc-500">Sources</dt>
+                    <dt class="text-zinc-500">{t.adminCatalog.sourcesLabel}</dt>
                     <dd class="font-medium text-zinc-300 tabular-nums">{s.manga_count}</dd>
                   </div>
                 </dl>
@@ -129,7 +134,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                   data-title={s.title}
                   class="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-white/20 hover:text-white cursor-pointer"
                 >
-                  Edit
+                  {t.adminCatalog.editBtn}
                 </button>
                 <button
                   type="button"
@@ -139,7 +144,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                   data-cover={s.cover_url ?? ''}
                   class="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-white/20 hover:text-white cursor-pointer"
                 >
-                  Cover
+                  {t.adminCatalog.coverBtn}
                 </button>
                 <button
                   type="button"
@@ -150,7 +155,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                   data-cover={s.cover_url ?? ''}
                   class="rounded-lg border border-accent-border px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft cursor-pointer"
                 >
-                  Merge
+                  {t.adminCatalog.mergeBtn}
                 </button>
                 <button
                   type="button"
@@ -163,7 +168,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
                       : 'border-white/10 text-zinc-300 hover:border-amber-500/40 hover:text-amber-300',
                   ]}
                 >
-                  {s.hidden ? 'Unhide' : 'Hide'}
+                  {s.hidden ? t.adminCatalog.unhideBtn : t.adminCatalog.hideBtn}
                 </button>
               </div>
             </div>
@@ -180,8 +185,8 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="w-full max-w-md rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
       <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
-        <h2 id="cover-modal-title" class="text-sm font-semibold text-white">Set cover</h2>
-        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+        <h2 id="cover-modal-title" class="text-sm font-semibold text-white">{t.adminCatalog.coverModalTitle}</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label={t.ui.close}>
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
@@ -189,8 +194,8 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
         <p id="cover-modal-series" class="mb-4 text-xs text-zinc-400"></p>
 
         <div class="mb-4 flex gap-1 rounded-lg border border-white/10 bg-surface p-1">
-          <button type="button" data-cover-tab="upload" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">Upload</button>
-          <button type="button" data-cover-tab="url" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">Image URL</button>
+          <button type="button" data-cover-tab="upload" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">{t.adminCatalog.uploadTab}</button>
+          <button type="button" data-cover-tab="url" class="cover-tab flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer">{t.adminCatalog.imageUrlTab}</button>
         </div>
 
         <div data-cover-panel="upload">
@@ -203,28 +208,28 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" y1="3" x2="12" y2="15" />
             </svg>
-            <p class="text-sm font-medium text-zinc-300">Drag & drop an image</p>
-            <p class="mt-1 text-xs text-zinc-500">or click to browse · JPG, PNG, WebP, GIF, AVIF · max 8 MiB</p>
+            <p class="text-sm font-medium text-zinc-300">{t.adminCatalog.dragDropHint}</p>
+            <p class="mt-1 text-xs text-zinc-500">{t.adminCatalog.browseHint}</p>
             <input type="file" id="cover-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden" />
           </div>
           <div id="cover-preview-wrap" class="mt-4 hidden">
             <div class="flex items-start gap-4">
-              <img id="cover-preview" alt="Cover preview" class="aspect-[2/3] w-20 rounded-lg object-cover" />
+              <img id="cover-preview" alt={t.adminCatalog.coverPreviewAlt} class="aspect-[2/3] w-20 rounded-lg object-cover" />
               <div class="min-w-0 flex-1">
                 <p id="cover-file-name" class="truncate text-xs font-medium text-zinc-300"></p>
                 <p id="cover-file-size" class="mt-0.5 text-xs text-zinc-500"></p>
-                <button type="button" id="cover-clear-file" class="mt-2 text-xs font-medium text-accent hover:underline cursor-pointer">Remove</button>
+                <button type="button" id="cover-clear-file" class="mt-2 text-xs font-medium text-accent hover:underline cursor-pointer">{t.adminCatalog.removeBtn}</button>
               </div>
             </div>
           </div>
           <p id="cover-upload-error" class="mt-3 hidden text-xs text-red-400"></p>
           <button type="button" id="cover-upload-btn" disabled class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
-            Upload & Save
+            {t.adminCatalog.uploadSaveBtn}
           </button>
         </div>
 
         <div data-cover-panel="url" class="hidden">
-          <label for="cover-url-input" class="block text-xs font-medium text-zinc-300">Cover image URL</label>
+          <label for="cover-url-input" class="block text-xs font-medium text-zinc-300">{t.adminCatalog.coverUrlLabel}</label>
           <input
             id="cover-url-input"
             type="url"
@@ -232,17 +237,17 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
             class="mt-2 w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-accent focus:outline-none"
           />
           <div id="cover-url-preview-wrap" class="mt-3 hidden">
-            <img id="cover-url-preview" alt="URL preview" class="aspect-[2/3] w-20 rounded-lg object-cover" />
+            <img id="cover-url-preview" alt={t.adminCatalog.urlPreviewAlt} class="aspect-[2/3] w-20 rounded-lg object-cover" />
           </div>
           <p id="cover-url-error" class="mt-3 hidden text-xs text-red-400"></p>
           <button type="button" id="cover-url-save-btn" class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
-            Save URL
+            {t.adminCatalog.saveUrlBtn}
           </button>
         </div>
 
         <div class="mt-4 border-t border-white/[0.06] pt-4">
           <button type="button" id="cover-reset-btn" class="w-full rounded-lg border border-white/10 px-4 py-2 text-sm font-medium text-zinc-400 transition-colors hover:border-white/20 hover:text-zinc-200 cursor-pointer">
-            Reset to automatic cover
+            {t.adminCatalog.resetCoverBtn}
           </button>
         </div>
       </div>
@@ -256,18 +261,18 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="w-full max-w-lg rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
       <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
-        <h2 id="merge-modal-title" class="text-sm font-semibold text-white">Merge series</h2>
-        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+        <h2 id="merge-modal-title" class="text-sm font-semibold text-white">{t.adminCatalog.mergeModalTitle}</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label={t.ui.close}>
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
       <div class="p-5">
         <p class="mb-4 text-xs leading-relaxed text-zinc-400">
-          The source series will be merged into the destination and removed. Chapters, bookmarks, and comments move to the destination.
+          {t.adminCatalog.mergeDescription}
         </p>
 
         <div class="mb-4">
-          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">From (will be removed)</p>
+          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{t.adminCatalog.mergeFromLabel}</p>
           <div id="merge-source" class="flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3">
             <div id="merge-source-cover" class="shrink-0"></div>
             <div class="min-w-0">
@@ -278,11 +283,11 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
         </div>
 
         <div class="mb-4">
-          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Into (destination)</p>
+          <p class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{t.adminCatalog.mergeIntoLabel}</p>
           <input
             id="merge-search"
             type="search"
-            placeholder="Search for destination series…"
+            placeholder={t.adminCatalog.mergeSearchPlaceholder}
             class="w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-accent focus:outline-none"
           />
           <div id="merge-results" class="mt-2 max-h-48 space-y-1 overflow-y-auto"></div>
@@ -292,7 +297,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
           <div class="flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3">
             <div id="merge-target-cover" class="shrink-0"></div>
             <div class="min-w-0 flex-1">
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Destination</p>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">{t.adminCatalog.mergeDestinationLabel}</p>
               <p id="merge-target-title" class="truncate text-sm font-semibold text-white"></p>
               <p id="merge-target-meta" class="mt-0.5 text-xs text-zinc-500"></p>
             </div>
@@ -301,7 +306,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
 
         <p id="merge-error" class="mb-3 hidden text-xs text-red-400"></p>
         <button type="button" id="merge-confirm-btn" disabled class="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
-          Confirm Merge
+          {t.adminCatalog.mergeConfirmBtn}
         </button>
       </div>
     </div>
@@ -314,13 +319,13 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   <div class="absolute inset-0 flex items-center justify-center p-4">
     <div class="w-full max-w-sm rounded-2xl border border-white/10 bg-obsidian shadow-2xl">
       <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
-        <h2 id="rename-modal-title" class="text-sm font-semibold text-white">Rename series</h2>
-        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label="Close">
+        <h2 id="rename-modal-title" class="text-sm font-semibold text-white">{t.adminCatalog.renameModalTitle}</h2>
+        <button type="button" data-modal-close class="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer" aria-label={t.ui.close}>
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
       <div class="p-5">
-        <label for="rename-input" class="block text-xs font-medium text-zinc-300">New title</label>
+        <label for="rename-input" class="block text-xs font-medium text-zinc-300">{t.adminCatalog.newTitleLabel}</label>
         <input
           id="rename-input"
           type="text"
@@ -329,14 +334,17 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
         />
         <p id="rename-error" class="mt-2 hidden text-xs text-red-400"></p>
         <button type="button" id="rename-save-btn" class="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover cursor-pointer">
-          Save title
+          {t.adminCatalog.saveTitleBtn}
         </button>
       </div>
     </div>
   </div>
 </div>
 
+<script id="admin-catalog-messages" type="application/json" is:inline set:html={adminCatalogJson} />
+
 <script>
+  const strings = JSON.parse(document.getElementById('admin-catalog-messages')?.textContent ?? '{}');
   const toast = (m: string, t: 'success' | 'error' = 'success') => (window as any).showToast?.(m, t);
 
   // ── Modal infrastructure ──
@@ -386,10 +394,10 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
         hidden: !currentlyHidden,
       });
       if (ok) {
-        toast('Series updated');
+        toast(strings.toastSeriesUpdated);
         setTimeout(() => location.reload(), 400);
       } else {
-        toast(data.error || 'Action failed', 'error');
+        toast(data.error || strings.toastActionFailed, 'error');
         btn.disabled = false;
       }
     });
@@ -414,7 +422,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     if (!renameId) return;
     const title = renameInput.value.trim();
     if (!title) {
-      renameError.textContent = 'Title cannot be empty.';
+      renameError.textContent = strings.errorTitleEmpty;
       renameError.classList.remove('hidden');
       return;
     }
@@ -423,11 +431,11 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     const { ok, data } = await apiPost(`/api/v1/admin/series/${renameId}`, { action: 'rename', title });
     btn.disabled = false;
     if (ok) {
-      toast('Series renamed');
+      toast(strings.toastSeriesRenamed);
       closeModals();
       setTimeout(() => location.reload(), 400);
     } else {
-      renameError.textContent = data.error || 'Failed to rename.';
+      renameError.textContent = data.error || strings.errorRenameFailed;
       renameError.classList.remove('hidden');
     }
   });
@@ -484,7 +492,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   function selectFile(file: File) {
     uploadError.classList.add('hidden');
     if (file.size > MAX_SIZE) {
-      uploadError.textContent = `File is too large (${formatSize(file.size)}). Maximum is 8 MiB.`;
+      uploadError.textContent = strings.errorFileTooLarge.replace('{size}', formatSize(file.size));
       uploadError.classList.remove('hidden');
       return;
     }
@@ -529,16 +537,16 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   uploadBtn.addEventListener('click', async () => {
     if (!coverId || !coverFile) return;
     uploadBtn.disabled = true;
-    uploadBtn.textContent = 'Uploading…';
+    uploadBtn.textContent = strings.uploading;
     uploadError.classList.add('hidden');
     const { ok, data } = await apiPostRaw(`/api/v1/admin/series/${coverId}/cover`, coverFile);
-    uploadBtn.textContent = 'Upload & Save';
+    uploadBtn.textContent = strings.uploadSaveBtn;
     if (ok) {
-      toast('Cover uploaded');
+      toast(strings.toastCoverUploaded);
       closeModals();
       setTimeout(() => location.reload(), 400);
     } else {
-      uploadError.textContent = data.error || 'Upload failed.';
+      uploadError.textContent = data.error || strings.errorUploadFailed;
       uploadError.classList.remove('hidden');
       uploadBtn.disabled = false;
     }
@@ -568,7 +576,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     if (!coverId) return;
     const url = urlInput.value.trim();
     if (url && !url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('/img/cover/')) {
-      urlError.textContent = 'URL must start with http://, https://, or /img/cover/';
+      urlError.textContent = strings.errorUrlInvalid;
       urlError.classList.remove('hidden');
       return;
     }
@@ -576,11 +584,11 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     const { ok, data } = await apiPost(`/api/v1/admin/series/${coverId}`, { action: 'cover', cover_url: url });
     urlSaveBtn.disabled = false;
     if (ok) {
-      toast('Cover URL saved');
+      toast(strings.toastCoverUrlSaved);
       closeModals();
       setTimeout(() => location.reload(), 400);
     } else {
-      urlError.textContent = data.error || 'Failed to save.';
+      urlError.textContent = data.error || strings.errorSaveFailed;
       urlError.classList.remove('hidden');
     }
   });
@@ -589,11 +597,11 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     if (!coverId) return;
     const { ok } = await apiPost(`/api/v1/admin/series/${coverId}`, { action: 'cover', cover_url: '' });
     if (ok) {
-      toast('Cover reset to automatic');
+      toast(strings.toastCoverReset);
       closeModals();
       setTimeout(() => location.reload(), 400);
     } else {
-      toast('Failed to reset cover', 'error');
+      toast(strings.toastResetFailed, 'error');
     }
   });
 
@@ -634,14 +642,18 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     </div>`;
   }
 
+  function chaptersLabel(count: number): string {
+    return strings.chaptersCount.replace('{n}', String(count));
+  }
+
   async function searchMergeTargets(query: string) {
-    mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-zinc-500">Searching…</p>';
+    mergeResults.innerHTML = `<p class="px-3 py-2 text-xs text-zinc-500">${strings.mergeSearching}</p>`;
     try {
       const res = await fetch(`/api/v1/admin/series?q=${encodeURIComponent(query)}`);
       const data = await res.json();
       const items: any[] = (data.series || []).filter((s: any) => String(s.id) !== mergeSourceId);
       if (items.length === 0) {
-        mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-zinc-500">No series found.</p>';
+        mergeResults.innerHTML = `<p class="px-3 py-2 text-xs text-zinc-500">${strings.mergeNoResults}</p>`;
         return;
       }
       mergeResults.innerHTML = items
@@ -651,7 +663,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
             ${coverThumbHtml(s.cover_url)}
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium text-white">${escapeHtml(s.title)}</p>
-              <p class="mt-0.5 text-xs text-zinc-500">#${s.id} · ${s.chapter_count} chapters</p>
+              <p class="mt-0.5 text-xs text-zinc-500">#${s.id} · ${chaptersLabel(s.chapter_count)}</p>
             </div>
           </button>`,
         )
@@ -660,7 +672,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
         el.addEventListener('click', () => selectMergeTarget(el.getAttribute('data-merge-target')!, items));
       });
     } catch {
-      mergeResults.innerHTML = '<p class="px-3 py-2 text-xs text-red-400">Search failed.</p>';
+      mergeResults.innerHTML = `<p class="px-3 py-2 text-xs text-red-400">${strings.mergeSearchFailed}</p>`;
     }
   }
 
@@ -674,7 +686,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
     mergeTargetId = target.id;
     document.getElementById('merge-target-cover')!.innerHTML = coverThumbHtml(target.cover_url);
     document.getElementById('merge-target-title')!.textContent = target.title;
-    document.getElementById('merge-target-meta')!.textContent = `#${target.id} · ${target.chapter_count} chapters`;
+    document.getElementById('merge-target-meta')!.textContent = `#${target.id} · ${chaptersLabel(target.chapter_count)}`;
     mergeSummary.classList.remove('hidden');
     mergeConfirmBtn.disabled = false;
     mergeError.classList.add('hidden');
@@ -699,7 +711,7 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
       mergeError.classList.add('hidden');
       document.getElementById('merge-source-cover')!.innerHTML = coverThumbHtml(btn.dataset.cover || null);
       document.getElementById('merge-source-title')!.textContent = btn.dataset.title || '';
-      document.getElementById('merge-source-meta')!.textContent = `#${btn.dataset.id} · ${btn.dataset.chapters} chapters`;
+      document.getElementById('merge-source-meta')!.textContent = `#${btn.dataset.id} · ${chaptersLabel(Number(btn.dataset.chapters))}`;
       openModal('merge-modal');
       setTimeout(() => mergeSearch.focus(), 50);
       searchMergeTargets('');
@@ -709,18 +721,18 @@ if (filter === 'hidden') rows = rows.filter((s) => s.hidden);
   mergeConfirmBtn.addEventListener('click', async () => {
     if (!mergeSourceId || !mergeTargetId) return;
     mergeConfirmBtn.disabled = true;
-    mergeConfirmBtn.textContent = 'Merging…';
+    mergeConfirmBtn.textContent = strings.merging;
     const { ok, data } = await apiPost(`/api/v1/admin/series/${mergeSourceId}`, {
       action: 'merge',
       into: mergeTargetId,
     });
-    mergeConfirmBtn.textContent = 'Confirm Merge';
+    mergeConfirmBtn.textContent = strings.mergeConfirmBtn;
     if (ok) {
-      toast('Series merged');
+      toast(strings.toastSeriesMerged);
       closeModals();
       setTimeout(() => location.reload(), 400);
     } else {
-      mergeError.textContent = data.error || 'Merge failed.';
+      mergeError.textContent = data.error || strings.errorMergeFailed;
       mergeError.classList.remove('hidden');
       mergeConfirmBtn.disabled = false;
     }
